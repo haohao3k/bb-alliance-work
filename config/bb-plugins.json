@@ -1,0 +1,405 @@
+{
+  "bbVersion": "0.50.1",
+  "bbRefTag": "desktop-v0.50.1",
+  "sdkVersion": "0.6.157",
+  "notes": {
+    "mobileAndCloudAccess": "bb-account and connect default to disable because the multi-machine fleet communicates over private Tailscale HTTPS. Enable both if bb mobile or getbb.app relay access is desired."
+  },
+  "providerSettings": {
+    "provider-claude-code": {
+      "subagentsDisabled": true,
+      "workflowsDisabled": true,
+      "memoryEnabled": false
+    },
+    "provider-codex": {
+      "subagentsDisabled": true,
+      "memoryEnabled": false
+    }
+  },
+  "plugins": [
+    {
+      "name": "storage-retention",
+      "pluginId": "bb--storage-retention",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Avoids unexpected archival or deletion of Alliance room threads and evidence."
+    },
+    {
+      "name": "bb-guide",
+      "pluginId": "bb-guide",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Injects default BB guide skills and intro text that bloat SLP prompt budgets and compete with Alliance role skills."
+    },
+    {
+      "name": "account-pool",
+      "pluginId": "account-pool",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Multi-account pool proxy is not required under simplified native provider auth."
+    },
+    {
+      "name": "ask-user-question",
+      "pluginId": "ask-user-question",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Autonomous Peer/Lead/Lens threads should not block on non-native interactive question cards."
+    },
+    {
+      "name": "automations",
+      "pluginId": "automations",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Deterministic Watcher and Observer use bb.background.schedule directly without duplicate cron agent triggers."
+    },
+    {
+      "name": "bb-account",
+      "pluginId": "bb-account",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Not needed when operating privately over Tailscale Serve; enable alongside connect only if getbb.app or mobile access is used."
+    },
+    {
+      "name": "bb-ai",
+      "pluginId": "bb-ai",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Cloud title, commit, and voice helpers add unnecessary external AI calls outside role lanes."
+    },
+    {
+      "name": "connect",
+      "pluginId": "connect",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Fleet coordinates over private Tailscale HTTPS; disabling prevents unintended getbb.app tunnel exposure."
+    },
+    {
+      "name": "connect-next",
+      "pluginId": "bb--connect-next",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Beta Fly gate tunnel is unneeded over Tailscale."
+    },
+    {
+      "name": "environment-project-checkout",
+      "pluginId": "environment-project-checkout",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Required to run HQ, Lead, and single-writer Peer threads in a project checkout on any enrolled machine."
+    },
+    {
+      "name": "environment-git-worktree",
+      "pluginId": "environment-git-worktree",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Required to isolate concurrent writable Peers in managed git worktrees."
+    },
+    {
+      "name": "environment-personal-workspace",
+      "pluginId": "environment-personal-workspace",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Supports projectless HQ coordination and scratch threads."
+    },
+    {
+      "name": "custom-instructions",
+      "pluginId": "custom-instructions",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Retained for optional host-wide operator policy while Alliance SLP controls per-role instructions."
+    },
+    {
+      "name": "plugin-api-tester",
+      "pluginId": "plugin-api-tester",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "SDK development workbench unneeded in daily operations."
+    },
+    {
+      "name": "inline-vis",
+      "pluginId": "inline-vis",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Inline HTML visualization rendering adds prompt and UI overhead unneeded for lean orchestration."
+    },
+    {
+      "name": "monaco-editor",
+      "pluginId": "monaco-editor",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Heavyweight in-app editor unneeded; read-only preview suffices."
+    },
+    {
+      "name": "pdf-preview",
+      "pluginId": "pdf-preview",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "PDF browser preview unneeded for code and engineering orchestration rooms."
+    },
+    {
+      "name": "provider-codex",
+      "pluginId": "provider-codex",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Primary Codex/GPT provider across all four fleet machines with subagentsDisabled=true."
+    },
+    {
+      "name": "provider-claude-code",
+      "pluginId": "provider-claude-code",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Primary Claude Code provider across all four fleet machines with subagentsDisabled=true."
+    },
+    {
+      "name": "provider-pi",
+      "pluginId": "provider-pi",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Economical Pi provider ready across all four machines for fast bounded tasks."
+    },
+    {
+      "name": "provider-usage",
+      "pluginId": "bb--provider-usage",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Provides native provider quota and usage visibility, replacing custom v0.2.9 usage polling."
+    },
+    {
+      "name": "provider-acp",
+      "pluginId": "provider-acp",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Provides native ACP support (including acp-cursor and acp-devin), replacing custom shims."
+    },
+    {
+      "name": "keep-awake",
+      "pluginId": "keep-awake",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Prevents macOS hosts from sleeping during long agent turns."
+    },
+    {
+      "name": "plugin-api-docs",
+      "pluginId": "plugin-api-docs",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Plugin API reference browser unneeded in daily operational runtime."
+    },
+    {
+      "name": "provider-retry",
+      "pluginId": "provider-retry",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Native transient error and quota-reset retry replaces v0.2.9 custom backoff loops."
+    },
+    {
+      "name": "push-notifications",
+      "pluginId": "push-notifications",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Notifies the Human when a thread requires input or needsHuman escalation fires."
+    },
+    {
+      "name": "git",
+      "pluginId": "bb--git",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Provides native git status and diff views for Lead and HQ primary-source review."
+    },
+    {
+      "name": "github-pr-status",
+      "pluginId": "bb--github-pr-status",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Composer PR banner adds unnecessary UI overhead for local multi-machine orchestration."
+    },
+    {
+      "name": "secrets",
+      "pluginId": "secrets",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Provides native secret prompting and dotenv handling without custom credential stores."
+    },
+    {
+      "name": "drafts",
+      "pluginId": "drafts",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Composer draft-as-queued-message hook is unnecessary for structured role delegation."
+    },
+    {
+      "name": "thread-list",
+      "pluginId": "thread-list",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Core sidebar thread hierarchy displaying parent-child threads and Alliance role badges."
+    },
+    {
+      "name": "navigation",
+      "pluginId": "navigation",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Core sidebar navigation hosting the Alliance Work navPanel."
+    },
+    {
+      "name": "prompt-library",
+      "pluginId": "bb--prompt-library",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Saved prompt snippets are redundant with SLP role files and bundled skills."
+    },
+    {
+      "name": "mcp",
+      "pluginId": "bb--mcp",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Exposing bb over MCP conflicts with native bb CLI/SDK orchestration."
+    },
+    {
+      "name": "scheduled-send",
+      "pluginId": "scheduled-send",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Composer send-later scheduling is unneeded for synchronous and event-driven room coordination."
+    },
+    {
+      "name": "agent-annotations",
+      "pluginId": "agent-annotations",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Browser DOM annotation selector is unneeded."
+    },
+    {
+      "name": "concurrency-limit",
+      "pluginId": "concurrency-limit",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Native global and per-host concurrency guard prevents overloading fleet machines."
+    },
+    {
+      "name": "side-chat",
+      "pluginId": "side-chat",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Hidden side-chat forks bypass structured Alliance assignment and decision lanes."
+    },
+    {
+      "name": "workflows",
+      "pluginId": "workflows",
+      "category": "builtin",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "QuickJS workflow DSL overlaps with Lead delegation and deterministic Watcher."
+    },
+    {
+      "name": "composer",
+      "pluginId": "bb--composer",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "enable",
+      "rationale": "Required core prompt composer UI."
+    },
+    {
+      "name": "github-star",
+      "pluginId": "bb--github-star",
+      "category": "builtin",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Interactive star prompt adds unnecessary UI noise."
+    },
+    {
+      "name": "environment-modal-sandbox",
+      "pluginId": "environment-modal-sandbox",
+      "category": "official",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Cloud Modal sandboxes are unneeded when executing on the 4-machine owned fleet."
+    },
+    {
+      "name": "browser-automation",
+      "pluginId": "browser-automation",
+      "category": "official",
+      "defaultEnabled": false,
+      "decision": "disable",
+      "rationale": "Headless browser automation is disabled by default unless a specific project requires it."
+    },
+    {
+      "name": "github",
+      "pluginId": "github",
+      "category": "official",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "GitHub UI browser is unnecessary; native gh CLI suffices when PR inspection is needed."
+    },
+    {
+      "name": "docs",
+      "pluginId": "simple-notes",
+      "category": "official",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Separate Markdown notes vault conflicts with the 'code is documents' principle (Law 12)."
+    },
+    {
+      "name": "memory",
+      "pluginId": "memory",
+      "category": "official",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Conflicts with Law 12 and bloats system prompts; durable lessons live in repo code, tests, or .alliance/lessons.md."
+    },
+    {
+      "name": "tasks",
+      "pluginId": "tasks",
+      "category": "official",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Generic task board duplicates Alliance room obligations, briefs, and acceptance gates."
+    },
+    {
+      "name": "theme-preview",
+      "pluginId": "theme-preview",
+      "category": "official",
+      "defaultEnabled": true,
+      "decision": "disable",
+      "rationale": "Theme authoring tool is unneeded in daily operational runtime."
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [],
+  "jsPlugins": ["./scripts/oxlint-plugin.mjs"],
+  "categories": {
+    "correctness": "off"
+  },
+  "env": {
+    "builtin": true
+  },
+  "rules": {
+    "bb/no-comments": "error"
+  },
+  "ignorePatterns": ["**/node_modules/**", "**/dist/**", "**/coverage/**"],
+  "overrides": [
+    {
+      "files": ["**/*.{ts,tsx}"],
+      "plugins": ["react"],
+      "rules": {
+        "react/rules-of-hooks": "error",
+        "react/exhaustive-deps": "error",
+        "react/static-components": "error",
+        "react/use-memo": "error",
+        "react/void-use-memo": "error",
+        "react/preserve-manual-memoization": "warn",
+        "react/incompatible-library": "warn",
+        "react/immutability": "warn",
+        "react/globals": "error",
+        "react/refs": "warn",
+        "react/set-state-in-effect": "warn",
+        "react/error-boundaries": "error",
+        "react/purity": "warn",
+        "react/set-state-in-render": "error",
+        "react/unsupported-syntax": "warn"
+      }
+    },
+    {
+      "files": ["src/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@bb/*"],
+                "message": "Use @get-bb/plugin-sdk public APIs instead of private @bb/* packages."
+              }
+            ],
+            "paths": [
+              {
+                "name": "node:child_process",
+                "importNames": ["spawnSync", "execSync", "execFileSync"],
+                "message": "Use async child_process APIs instead of blocking sync variants."
+              },
+              {
+                "name": "child_process",
+                "importNames": ["spawnSync", "execSync", "execFileSync"],
+                "message": "Use async child_process APIs instead of blocking sync variants."
+              }
+            ]
+          }
+        ],
+        "bb/no-blocking-child-process-call": "error"
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "defaultHub": "hub",
+  "machines": [
+    {
+      "alias": "hub",
+      "bbName": "hub-linux",
+      "tailscaleHost": "hub.tailnet.example.net",
+      "role": "hub",
+      "os": "linux",
+      "preferredRoles": ["hq", "supervisor", "lead", "peer", "lens"],
+      "expectedProviders": ["codex", "claude-code", "pi"]
+    },
+    {
+      "alias": "macos-worker",
+      "bbName": "macos-mini",
+      "tailscaleHost": "macos-mini.tailnet.example.net",
+      "role": "worker",
+      "os": "macos",
+      "preferredRoles": ["lead", "peer", "lens"],
+      "expectedProviders": ["codex", "claude-code", "pi"]
+    },
+    {
+      "alias": "linux-worker",
+      "bbName": "linux-worker",
+      "tailscaleHost": "linux-worker.tailnet.example.net",
+      "role": "worker",
+      "os": "linux",
+      "preferredRoles": ["peer", "lens"],
+      "expectedProviders": ["codex", "claude-code", "pi"]
+    },
+    {
+      "alias": "laptop",
+      "bbName": "macos-laptop",
+      "tailscaleHost": "laptop.tailnet.example.net",
+      "role": "driver",
+      "os": "macos",
+      "preferredRoles": ["hq", "lead", "peer", "lens"],
+      "expectedProviders": ["codex", "claude-code", "pi", "acp-cursor"]
+    }
+  ]
+}

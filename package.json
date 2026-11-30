@@ -1,0 +1,59 @@
+{
+  "name": "bb-plugin-alliance-work",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "bb": ">=0.50",
+    "bbPluginSdk": ">=0.6.157"
+  },
+  "bb": {
+    "name": "Alliance Work",
+    "description": "Lean SLP/SLWP/SLOP multi-agent orchestration for bb.",
+    "branding": {
+      "icon": "Shield"
+    },
+    "server": "./src/server/index.ts",
+    "app": "./src/app.tsx",
+    "skills": [
+      "skills"
+    ]
+  },
+  "keywords": [
+    "bb-plugin"
+  ],
+  "scripts": {
+    "lint": "oxlint .",
+    "lint:type-aware": "oxlint -c .oxlintrc.type-aware.json .",
+    "format": "oxfmt .",
+    "format:check": "oxfmt . --check",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "BB_RUN_E2E=1 vitest run tests/e2e-isolated.test.ts",
+    "build": "bb plugin build",
+    "types:check": "bb plugin types --check",
+    "check": "npm run lint && npm run lint:type-aware && npm run format:check && npm run typecheck && npm test && npm run types:check && npm run build"
+  },
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.157",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "better-sqlite3": "12.11.1",
+    "cron-parser": "^5.10.3",
+    "hono": "4.13.16",
+    "jsdom": "^29.1.1",
+    "oxfmt": "^0.64.0",
+    "oxlint": "^1.91.0",
+    "oxlint-tsgolint": "^7.0.2006",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

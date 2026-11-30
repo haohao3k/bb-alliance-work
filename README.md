@@ -1,0 +1,40 @@
+# bb-alliance-work
+
+Lean SLP/SLWP/SLOP multi-agent orchestration plugin for `bb` (`0.50.1`, `@get-bb/plugin-sdk@0.6.157`).
+
+`bb` owns providers, auth, isolated worktrees, thread execution, parent-child notifications, and multi-machine transport. `bb-alliance-work` adds structured role prompts (SLP), authority and concurrent-writer gates, deterministic Watcher/Observer/Monitor governance, candidate-bound `verify`/`accept`, durable CAS obligations, and a declarative `bb` plugin policy.
+
+## Quickstart
+
+```bash
+npm ci
+npm run check
+bb plugin install /path/to/bb-alliance-work
+bb alliance configure --apply
+```
+
+## Roles & SLP Layers
+
+| Role         | SLP Layers                                                  | Authority                                                                        | Word Budget |
+| ------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------- |
+| `hq`         | Ownership + Laws + Contract + Duties + HQ + Model Routing   | Portfolio framing, Lead/Supervisor/Peer/Lens spawn, product acceptance           | `<= 1800`   |
+| `lead`       | Ownership + Laws + Contract + Duties + Lead + Model Routing | Repo framing, Peer/Lens spawn, integration, technical acceptance                 | `<= 1800`   |
+| `supervisor` | Ownership + Laws + Contract + Duties + Supervisor           | Anomaly-driven advice & `.alliance/lessons.md`; creates 0 threads, never decides | `<= 1450`   |
+| `peer`       | Ownership + Laws + Contract + Peer                          | Delegated implementation & `verify`; creates 0 threads, never self-accepts       | `<= 1200`   |
+| `lens`       | Ownership + Laws + Lens                                     | Independent read-only assessment; creates 0 threads, never edits code            | `<= 1000`   |
+
+`bb.agents.configure` injects only the role's allowed bundled skills (`alliance-test-audit`, `alliance-blast-radius`, `alliance-friction`) and leaves non-Alliance threads untouched.
+
+## Core Commands
+
+- `bb alliance status [--json]`
+- `bb alliance configure [--apply] [--json]`
+- `bb alliance room create|list|close`
+- `bb alliance spawn --role <role> --project <id> --prompt <text> [--machine <alias>] [--worktree]`
+- `bb alliance handback --phase <review|blocked|waiting|active> --reason <text>`
+- `bb alliance verify --scenario <name> [--base <sha>] -- <command...>`
+- `bb alliance accept|reject|close --thread <id>`
+- `bb alliance obligations list|add|observe|handoff|fulfill|cancel`
+- `bb alliance fleet [--json]`
+
+See [`docs/operations.md`](docs/operations.md) for daily operations and multi-machine fleet setup, and [`docs/porting-plan.md`](docs/porting-plan.md) for the `v0.2.9` → `bb 0.50.1` architecture and 48-plugin policy matrix.

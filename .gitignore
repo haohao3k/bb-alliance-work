@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.sqlite*
+*.db*
+*.tsbuildinfo
+.env*
+.DS_Store
+.alliance/artifacts/
+*.log
+.agents/
