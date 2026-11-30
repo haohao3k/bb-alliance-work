@@ -129,6 +129,7 @@ export type VerifyVerdict = z.infer<typeof VerifyVerdictSchema>;
 export const ArtifactReceiptSchema = z.object({
   path: z.string().min(1),
   digest: Sha256HexSchema,
+  hostId: z.string().nullable().optional(),
 });
 export type ArtifactReceipt = z.infer<typeof ArtifactReceiptSchema>;
 
@@ -158,6 +159,7 @@ export const EvidenceReportSchema = z.object({
     head: z.string().nullable(),
     digest: Sha256HexSchema,
     inputs: z.array(z.string()),
+    hostId: z.string().nullable().optional(),
   }),
   threadId: z.string().nullable(),
   kind: VerifyKindSchema,
@@ -234,7 +236,7 @@ export const FleetMachineSpecSchema = z.object({
   bbName: z.string().min(1),
   tailscaleHost: z.string().optional(),
   role: z.enum(["hub", "worker", "driver"]),
-  os: z.enum(["linux", "macos"]),
+  os: z.enum(["linux", "macos", "windows"]),
   preferredRoles: z.array(RoleSchema),
   expectedProviders: z.array(z.string()),
 });
@@ -252,7 +254,7 @@ export const FleetHostSchema = z.object({
   bbName: z.string(),
   tailscaleHost: z.string().nullable(),
   role: z.enum(["hub", "worker", "driver"]),
-  os: z.enum(["linux", "macos"]),
+  os: z.enum(["linux", "macos", "windows"]),
   hostId: z.string().nullable(),
   status: z.enum(["connected", "disconnected", "unknown"]),
   lastSeenAt: z.number().nullable(),

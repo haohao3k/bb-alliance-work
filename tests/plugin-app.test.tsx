@@ -87,7 +87,7 @@ describe("bb-alliance-work native UI slots", () => {
                 activeAlertCount: 1,
                 openObligationCount: 1,
                 updatedAt: Date.now(),
-                hostId: null,
+                hostId: "h1",
                 cwd: "/repo",
               },
             ],
@@ -161,6 +161,7 @@ describe("bb-alliance-work native UI slots", () => {
     );
 
     expect(await slot.findByText(/Lead Worker/)).toBeTruthy();
+    expect(await slot.findByText(/host=hub/)).toBeTruthy();
     expect(await slot.findByText(/Turn stalled/)).toBeTruthy();
     expect(await slot.findByText(/ob-1/)).toBeTruthy();
     expect((await slot.findAllByText(/hub-linux/)).length).toBeGreaterThan(0);

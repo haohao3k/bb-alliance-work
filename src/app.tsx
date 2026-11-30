@@ -55,6 +55,12 @@ function AllianceNavPanel(_props: PluginNavPanelProps) {
 
   const activeAlerts = data.alerts.filter((a) => a.ackedAt === null);
   const openObligations = data.obligations.filter((o) => o.state === "open");
+  const hostAliasById = new Map<string, string>();
+  for (const host of data.fleet?.machines ?? []) {
+    if (host.hostId) {
+      hostAliasById.set(host.hostId, host.alias);
+    }
+  }
 
   return (
     <div className="p-4 space-y-5 text-foreground">
@@ -143,6 +149,9 @@ function AllianceNavPanel(_props: PluginNavPanelProps) {
                   </span>
                 </div>
                 <div className="text-xs text-muted-foreground mt-1">
+                  {m.hostId
+                    ? `host=${hostAliasById.get(m.hostId) ?? m.hostId} · `
+                    : ""}
                   decision={m.decision} · phase={m.handbackPhase} · obligations=
                   {m.openObligationCount} · alerts={m.activeAlertCount}
                 </div>
@@ -243,6 +252,11 @@ function AllianceThreadTab(props: ExperimentalThreadTabProps) {
       (o) => o.ownerId === props.threadId && o.state === "open",
     ) ?? [];
 
+  const memberHostLabel = member.hostId
+    ? (data?.fleet?.machines.find((h) => h.hostId === member.hostId)?.alias ??
+      member.hostId)
+    : null;
+
   return (
     <div className="p-4 space-y-4 text-foreground">
       <div className="rounded border border-border bg-card p-3 space-y-1">
@@ -251,6 +265,7 @@ function AllianceThreadTab(props: ExperimentalThreadTabProps) {
         </div>
         <div className="text-xs text-muted-foreground">
           Room: {member.roomId} · Owner: {member.ownerId ?? "Human"}
+          {memberHostLabel ? ` · Host: ${memberHostLabel}` : ""}
         </div>
         <div className="text-xs text-muted-foreground">
           Decision: {member.decision} · Handback: {member.handbackPhase}

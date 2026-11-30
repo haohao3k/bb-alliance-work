@@ -850,16 +850,23 @@ describe("isolated bb-app@0.50.1 server E2E", () => {
       path: string;
       report: {
         verdict: string;
-        candidate: { digest: string };
+        candidate: { digest: string; hostId?: string | null };
         contribution: { source: string };
       };
     };
     expect(verifyJson.ok).toBe(true);
     expect(verifyJson.report.verdict).toBe("PASS");
     expect(verifyJson.report.contribution.source).toBe("git");
+    expect(verifyJson.report.candidate.hostId).toBeTruthy();
     const realDataDir = await realpath(dataDir);
     expect(verifyJson.path.startsWith(realDataDir)).toBe(true);
     expect(await pathExists(verifyJson.path)).toBe(true);
+    expect(await pathExists(path.join(REPO_ROOT, "dist", "host.js"))).toBe(
+      true,
+    );
+    expect(
+      await pathExists(path.join(REPO_ROOT, "dist", "host.meta.json")),
+    ).toBe(true);
 
     const peerAccept = await runBb(
       [

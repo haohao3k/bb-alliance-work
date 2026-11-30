@@ -1,5 +1,13 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -11,8 +19,10 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it } from "vitest";
+import hostEntry from "../src/host/index.js";
 import plugin from "../src/server/index.js";
 import type {
+  EvidenceReport,
   Member,
   MonitorSnapshot,
   ThreadRowSummary,
@@ -750,7 +760,9 @@ describe("Alliance Work plugin SDK integration", () => {
       { threadId: "t-2" },
     );
     expect(remoteVerify.exitCode).toBe(1);
-    expect(remoteVerify.stderr).toContain("bb terminal run");
+    expect(remoteVerify.stderr).toContain(
+      "Remote verification on host host-mini failed",
+    );
 
     const hubExistingDir = await mkdtemp(
       path.join(os.tmpdir(), "bb-alliance-hub-match-"),
@@ -773,7 +785,9 @@ describe("Alliance Work plugin SDK integration", () => {
       { threadId: "t-2" },
     );
     expect(remoteVerifyMatchingHubPath.exitCode).toBe(1);
-    expect(remoteVerifyMatchingHubPath.stderr).toContain("bb terminal run");
+    expect(remoteVerifyMatchingHubPath.stderr).toContain(
+      "Remote verification on host host-mini failed",
+    );
   });
 
   it("rejects spawn --machine without --cwd or --worktree before threads.spawn when same-host room writer exists", async () => {
@@ -939,6 +953,648 @@ describe("Alliance Work plugin SDK integration", () => {
     expect(worktreePeerOnMini.exitCode).toBe(0);
     expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(
       3,
+    );
+  });
+
+  it("executes remote verify/accept via bb.host RPC, validates host binding, worktree fallback, files.read evidence, and remote lessons cache", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "bb-alliance-multidev-"));
+    tempDirs.push(root);
+    const dataDir = path.join(root, "hub-data");
+    const workerTempDir = path.join(root, "worker-tmp");
+    const workerDataDir = path.join(root, "worker-data");
+    const remoteRepoDir = path.join(root, "remote-repo");
+    const remoteWtDir = path.join(root, "remote-repo-wt");
+    const hubRepoDir = path.join(root, "hub-repo");
+    await mkdir(dataDir, { recursive: true });
+    await mkdir(workerTempDir, { recursive: true });
+    await mkdir(workerDataDir, { recursive: true });
+    await mkdir(remoteRepoDir, { recursive: true });
+    await mkdir(hubRepoDir, { recursive: true });
+
+    const initRepo = async (dir: string, label: string) => {
+      await execFileAsync("git", ["init", "-b", "main"], { cwd: dir });
+      await execFileAsync("git", ["config", "user.email", "t@example.com"], {
+        cwd: dir,
+      });
+      await execFileAsync("git", ["config", "user.name", "Test"], { cwd: dir });
+      await writeFile(
+        path.join(dir, "index.ts"),
+        `export const x = "${label}";\n`,
+        "utf8",
+      );
+      await writeFile(
+        path.join(dir, "proof.txt"),
+        `artifact-${label}\n`,
+        "utf8",
+      );
+      await execFileAsync("git", ["add", "."], { cwd: dir });
+      await execFileAsync("git", ["commit", "-m", "init"], { cwd: dir });
+      return realpath(dir);
+    };
+
+    const realRemoteRepo = await initRepo(remoteRepoDir, "remote");
+    const realHubRepo = await initRepo(hubRepoDir, "hub");
+    await execFileAsync(
+      "git",
+      ["worktree", "add", "-b", "feat/remote-wt", remoteWtDir],
+      { cwd: realRemoteRepo },
+    );
+    const realRemoteWt = await realpath(remoteWtDir);
+
+    await mkdir(path.join(realRemoteRepo, ".alliance"), { recursive: true });
+    await writeFile(
+      path.join(realRemoteRepo, ".alliance", "lessons.md"),
+      "HUB DECOY SHOULD NEVER BE READ",
+      "utf8",
+    );
+
+    const hostRpcCalls: Array<{ hostId: string; method: string }> = [];
+    const fileReadCalls: Array<{ hostId?: string; path: string }> = [];
+
+    const host = createFakePluginHost({
+      pluginId: "alliance-work",
+      dataDir,
+      agentSkillIds: BUNDLED_SKILL_IDS,
+      experimental_callHostRpc: async (call) => {
+        hostRpcCalls.push({ hostId: call.hostId, method: call.method });
+        const ctrl = new AbortController();
+        const rpcCtx = {
+          signal: call.signal ?? ctrl.signal,
+          lifecycle: { signal: ctrl.signal },
+          experimental_paths: {
+            tempDir: workerTempDir,
+            dataDir: workerDataDir,
+          },
+          experimental_emitSignal: async () => undefined,
+          experimental_watch: async () => ({ dispose: async () => undefined }),
+          experimental_retainWorker: () => ({ dispose: async () => undefined }),
+        };
+        if (call.method === "verify") {
+          return hostEntry.handlers.verify(
+            call.input as Parameters<typeof hostEntry.handlers.verify>[0],
+            rpcCtx,
+          );
+        }
+        if (call.method === "captureCandidate") {
+          return hostEntry.handlers.captureCandidate(
+            call.input as Parameters<
+              typeof hostEntry.handlers.captureCandidate
+            >[0],
+            rpcCtx,
+          );
+        }
+        if (call.method === "inspectWorktree") {
+          return hostEntry.handlers.inspectWorktree(
+            call.input as Parameters<
+              typeof hostEntry.handlers.inspectWorktree
+            >[0],
+            rpcCtx,
+          );
+        }
+        throw new Error(`Unexpected host RPC method: ${call.method}`);
+      },
+    });
+    disposers.push(() => host.harness.dispose());
+    await plugin(host.bb);
+
+    host.harness.inspection.sdk.stub("system.config", async () => ({
+      primaryHostId: "host-hub",
+    }));
+    host.harness.inspection.sdk.stub("hosts.list", async () => [
+      makeHostResponse({
+        id: "host-hub",
+        name: "hub-linux",
+        status: "connected",
+      }),
+      makeHostResponse({
+        id: "host-mini",
+        name: "macos-mini",
+        status: "connected",
+      }),
+    ]);
+
+    const remoteLessonsPath = path.join(
+      realRemoteRepo,
+      ".alliance",
+      "lessons.md",
+    );
+    host.harness.inspection.sdk.stub(
+      "files.read",
+      async (args: { hostId?: string; path: string }) => {
+        fileReadCalls.push({ hostId: args.hostId, path: args.path });
+        if (args.hostId === "host-mini" && args.path === remoteLessonsPath) {
+          const content = "REMOTE MINI LESSON CONTENT";
+          return {
+            content,
+            contentEncoding: "utf8" as const,
+            path: args.path,
+            sha256: createHash("sha256").update(content).digest("hex"),
+            sizeBytes: Buffer.byteLength(content),
+          };
+        }
+        const bytes = await readFile(args.path);
+        return {
+          content: bytes.toString("base64"),
+          contentEncoding: "base64" as const,
+          path: args.path,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          sizeBytes: bytes.length,
+        };
+      },
+    );
+
+    const envMap = new Map<
+      string,
+      { hostId: string; path: string; isWorktree: boolean }
+    >();
+    let seq = 0;
+    host.harness.inspection.sdk.stub(
+      "threads.spawn",
+      async (args: {
+        projectId: string;
+        environment?: { hostId?: string; workspace?: { type?: string } };
+      }) => {
+        seq += 1;
+        const targetHost = args.environment?.hostId ?? "host-hub";
+        const isWt = args.environment?.workspace?.type === "managed-worktree";
+        const envId = `env-${seq}`;
+        envMap.set(envId, {
+          hostId: targetHost,
+          path: targetHost === "host-mini" ? realRemoteRepo : realHubRepo,
+          isWorktree: isWt,
+        });
+        return makeThreadResponse({
+          id: `t-${seq}`,
+          projectId: args.projectId,
+          environmentId: envId,
+          status: "idle",
+        });
+      },
+    );
+    host.harness.inspection.sdk.stub(
+      "environments.get",
+      async ({ environmentId }: { environmentId: string }) => {
+        const entry = envMap.get(environmentId) ?? {
+          hostId: "host-hub",
+          path: realHubRepo,
+          isWorktree: false,
+        };
+        return {
+          id: environmentId,
+          projectId: "proj-md",
+          hostId: entry.hostId,
+          name: environmentId,
+          path: entry.path,
+          baseBranch: "main",
+          branchName: "main",
+          defaultBranch: "main",
+          workspaceProvisionType: entry.isWorktree
+            ? "managed-worktree"
+            : "unmanaged",
+          isWorktree: entry.isWorktree,
+          isGitRepo: true,
+          managed: entry.isWorktree,
+          mergeBaseBranch: null,
+          environmentProviderId: null,
+          environmentProviderInstanceKey: null,
+          environmentProviderSelection: null,
+          hostLifecycle: "active",
+          lifecycle: { phase: "active", retireAt: null, teardown: null },
+          status: "ready",
+          createdAt: 0,
+          updatedAt: 0,
+        };
+      },
+    );
+    host.harness.inspection.sdk.stub(
+      "threads.updatePluginMetadata",
+      async () => ({
+        threadId: "t-1",
+        pluginId: "alliance-work",
+        metadata: {},
+      }),
+    );
+
+    const roomRes = await host.harness.behavior.runCli([
+      "room",
+      "create",
+      "--id",
+      "room-md",
+      "--cwd",
+      realRemoteRepo,
+      "--machine",
+      "macos-worker",
+      "--project",
+      "proj-md",
+      "--json",
+    ]);
+    expect(roomRes.exitCode).toBe(0);
+
+    const spawnRemotePeer = await host.harness.behavior.runCli([
+      "spawn",
+      "--role",
+      "peer",
+      "--project",
+      "proj-md",
+      "--room",
+      "room-md",
+      "--host",
+      "macos-worker",
+      "--cwd",
+      realRemoteRepo,
+      "--prompt",
+      "Remote peer task",
+      "--json",
+    ]);
+    expect(spawnRemotePeer.exitCode, spawnRemotePeer.stderr).toBe(0);
+    const remotePeerId = (
+      JSON.parse(spawnRemotePeer.stdout).data as { member: Member }
+    ).member.id;
+
+    const remoteConfig = await host.harness.behavior.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({
+        thread: makeThreadResponse({ id: remotePeerId }),
+        pluginMetadata: { role: "peer", roomId: "room-md" },
+        environment: {
+          id: "env-1",
+          name: "env-1",
+          path: realRemoteRepo,
+          workspaceProvisionType: "unmanaged",
+        },
+        host: { id: "host-mini", name: "macos-mini" },
+      }),
+    );
+    expect(remoteConfig.instructions).toContain("REMOTE MINI LESSON CONTENT");
+    expect(remoteConfig.instructions).not.toContain(
+      "HUB DECOY SHOULD NEVER BE READ",
+    );
+
+    const remoteVerify = await host.harness.behavior.runCli(
+      [
+        "verify",
+        "--thread",
+        remotePeerId,
+        "--artifact",
+        "proof.txt",
+        "--scenario",
+        "remote-suite",
+        "--json",
+        "--",
+        process.execPath,
+        "-e",
+        "console.log('remote-pass')",
+      ],
+      { cwd: realHubRepo },
+    );
+    expect(remoteVerify.exitCode, remoteVerify.stderr).toBe(0);
+    const verifyPayload = JSON.parse(remoteVerify.stdout) as {
+      ok: boolean;
+      path: string;
+      report: EvidenceReport;
+    };
+    expect(verifyPayload.ok).toBe(true);
+    expect(verifyPayload.path.startsWith(await realpath(dataDir))).toBe(true);
+    expect(verifyPayload.report.candidate.hostId).toBe("host-mini");
+    expect(verifyPayload.report.artifacts).toHaveLength(2);
+    expect(verifyPayload.report.artifacts[0]?.hostId).toBeUndefined();
+    expect(verifyPayload.report.artifacts[1]?.hostId).toBe("host-mini");
+    expect(hostRpcCalls).toContainEqual({
+      hostId: "host-mini",
+      method: "verify",
+    });
+
+    const spawnHubPeer = await host.harness.behavior.runCli([
+      "spawn",
+      "--role",
+      "peer",
+      "--project",
+      "proj-md",
+      "--room",
+      "room-md",
+      "--machine",
+      "hub",
+      "--cwd",
+      realHubRepo,
+      "--prompt",
+      "Hub peer task",
+      "--json",
+    ]);
+    expect(spawnHubPeer.exitCode, spawnHubPeer.stderr).toBe(0);
+    const hubPeerId = (
+      JSON.parse(spawnHubPeer.stdout).data as { member: Member }
+    ).member.id;
+
+    const crossHostReject = await host.harness.behavior.runCli([
+      "accept",
+      "--thread",
+      hubPeerId,
+      "--report",
+      verifyPayload.path,
+    ]);
+    expect(crossHostReject.exitCode).toBe(1);
+    expect(crossHostReject.stderr).toContain("Candidate host mismatch");
+
+    const remoteAccept = await host.harness.behavior.runCli([
+      "accept",
+      "--thread",
+      remotePeerId,
+      "--json",
+    ]);
+    expect(remoteAccept.exitCode, remoteAccept.stderr).toBe(0);
+    expect(hostRpcCalls).toContainEqual({
+      hostId: "host-mini",
+      method: "captureCandidate",
+    });
+    expect(
+      fileReadCalls.some(
+        (c) =>
+          c.hostId === "host-mini" &&
+          c.path === path.join(realRemoteRepo, "proof.txt"),
+      ),
+    ).toBe(true);
+
+    await writeFile(
+      path.join(realRemoteRepo, "index.ts"),
+      "export const x = 'dirty';\n",
+      "utf8",
+    );
+    const dirtyReject = await host.harness.behavior.runCli([
+      "accept",
+      "--thread",
+      remotePeerId,
+      "--report",
+      verifyPayload.path,
+    ]);
+    expect(dirtyReject.exitCode).toBe(1);
+    expect(dirtyReject.stderr).toContain(
+      "Candidate changed after verification",
+    );
+
+    const spawnRemoteWt = await host.harness.behavior.runCli([
+      "spawn",
+      "--role",
+      "peer",
+      "--project",
+      "proj-md",
+      "--room",
+      "room-md",
+      "--machine",
+      "macos-worker",
+      "--worktree",
+      "--prompt",
+      "Remote worktree peer",
+      "--json",
+    ]);
+    expect(spawnRemoteWt.exitCode, spawnRemoteWt.stderr).toBe(0);
+    const remoteWtPeerId = (
+      JSON.parse(spawnRemoteWt.stdout).data as { member: Member }
+    ).member.id;
+
+    const wtVerify = await host.harness.behavior.runCli([
+      "verify",
+      "--thread",
+      remoteWtPeerId,
+      "--cwd",
+      realRemoteWt,
+      "--scenario",
+      "remote-wt-pass",
+      "--json",
+      "--",
+      process.execPath,
+      "-e",
+      "process.exit(0)",
+    ]);
+    expect(wtVerify.exitCode, wtVerify.stderr).toBe(0);
+
+    const wtAccept = await host.harness.behavior.runCli([
+      "accept",
+      "--thread",
+      remoteWtPeerId,
+      "--json",
+    ]);
+    expect(wtAccept.exitCode, wtAccept.stderr).toBe(0);
+    expect(hostRpcCalls).toContainEqual({
+      hostId: "host-mini",
+      method: "inspectWorktree",
+    });
+
+    const obAdd = await host.harness.behavior.runCli([
+      "obligations",
+      "add",
+      "--key",
+      "ob-remote",
+      "--room",
+      "room-md",
+      "--owner",
+      remotePeerId,
+      "--next-action",
+      "Check remote proof",
+      "--authority",
+      "Human",
+      "--condition",
+      "c1=proof verified",
+      "--json",
+    ]);
+    expect(obAdd.exitCode).toBe(0);
+
+    const obObserve = await host.harness.behavior.runCli(
+      [
+        "obligations",
+        "observe",
+        "--key",
+        "ob-remote",
+        "--condition",
+        "c1",
+        "--valid-until",
+        String(Date.now() + 3_600_000),
+        "--evidence",
+        "proof.txt",
+        "--revision",
+        "1",
+        "--json",
+      ],
+      { threadId: remotePeerId, cwd: realRemoteRepo },
+    );
+    expect(obObserve.exitCode, obObserve.stderr).toBe(0);
+    expect(
+      fileReadCalls.filter(
+        (c) =>
+          c.hostId === "host-mini" &&
+          c.path === path.join(realRemoteRepo, "proof.txt"),
+      ).length,
+    ).toBeGreaterThanOrEqual(2);
+
+    const ownerTransfer = await host.harness.behavior.runCli([
+      "member",
+      "owner",
+      "--thread",
+      remotePeerId,
+      "--owner",
+      "human",
+      "--revision",
+      "1",
+      "--host",
+      "macos-worker",
+      "--evidence",
+      path.join(realRemoteRepo, "proof.txt"),
+      "--json",
+    ]);
+    expect(ownerTransfer.exitCode, ownerTransfer.stderr).toBe(0);
+  });
+
+  it("resolves --worktree hostId from project.sources, rejects unresolvable hosts and ambiguous machine names", async () => {
+    const host = createFakePluginHost({
+      pluginId: "alliance-work",
+      agentSkillIds: BUNDLED_SKILL_IDS,
+    });
+    disposers.push(() => host.harness.dispose());
+    await plugin(host.bb);
+
+    host.harness.inspection.sdk.stub("system.config", async () => ({
+      primaryHostId: "host-hub",
+    }));
+    host.harness.inspection.sdk.stub("hosts.list", async () => [
+      makeHostResponse({
+        id: "host-hub",
+        name: "hub-linux",
+        status: "connected",
+      }),
+      makeHostResponse({
+        id: "host-mini",
+        name: "macos-mini",
+        status: "connected",
+      }),
+      makeHostResponse({
+        id: "host-dup-1",
+        name: "dup-box",
+        status: "connected",
+      }),
+      makeHostResponse({
+        id: "host-dup-2",
+        name: "dup-box",
+        status: "connected",
+      }),
+    ]);
+    host.harness.inspection.sdk.stub("projects.get", async ({ projectId }) => ({
+      id: projectId,
+      name: projectId,
+      sources:
+        projectId === "proj-remote-only"
+          ? [
+              {
+                id: "src-mini",
+                projectId,
+                hostId: "host-mini",
+                type: "local_path" as const,
+                path: "/Users/dev/remote-only",
+                isDefault: true,
+                createdAt: 0,
+                updatedAt: 0,
+              },
+            ]
+          : [],
+      createdAt: 0,
+      updatedAt: 0,
+      sortOrder: 0,
+      defaultExecutionOptions: null,
+      icon: null,
+      color: null,
+      isPersonal: false,
+      setupScript: null,
+      teardownScript: null,
+    }));
+
+    let seq = 0;
+    host.harness.inspection.sdk.stub(
+      "threads.spawn",
+      async (args: {
+        projectId: string;
+        environment?: { hostId?: string };
+      }) => {
+        seq += 1;
+        return makeThreadResponse({
+          id: `t-${seq}`,
+          projectId: args.projectId,
+          environmentId: null,
+          status: "idle",
+        });
+      },
+    );
+
+    const remoteOnlyWt = await host.harness.behavior.runCli([
+      "spawn",
+      "--role",
+      "peer",
+      "--project",
+      "proj-remote-only",
+      "--worktree",
+      "--prompt",
+      "Use remote-only project source host",
+      "--json",
+    ]);
+    expect(remoteOnlyWt.exitCode, remoteOnlyWt.stderr).toBe(0);
+    const firstCall = host.harness.inspection.sdk.callsTo(
+      "threads.spawn",
+    )[0]?.[0] as {
+      environment?: { hostId?: string };
+    };
+    expect(firstCall.environment?.hostId).toBe("host-mini");
+
+    const ambiguousRes = await host.harness.behavior.runCli([
+      "spawn",
+      "--role",
+      "peer",
+      "--project",
+      "proj-remote-only",
+      "--machine",
+      "dup-box",
+      "--prompt",
+      "Should reject ambiguous name",
+    ]);
+    expect(ambiguousRes.exitCode).toBe(1);
+    expect(ambiguousRes.stderr).toContain("Ambiguous machine name");
+
+    const exactIdRes = await host.harness.behavior.runCli([
+      "spawn",
+      "--role",
+      "peer",
+      "--project",
+      "proj-remote-only",
+      "--machine",
+      "host-dup-2",
+      "--prompt",
+      "Exact ID wins",
+      "--json",
+    ]);
+    expect(exactIdRes.exitCode, exactIdRes.stderr).toBe(0);
+    const secondCall = host.harness.inspection.sdk.callsTo(
+      "threads.spawn",
+    )[1]?.[0] as {
+      environment?: { hostId?: string };
+    };
+    expect(secondCall.environment?.hostId).toBe("host-dup-2");
+
+    host.harness.inspection.sdk.stub("system.config", async () => ({
+      primaryHostId: null,
+    }));
+    host.harness.inspection.sdk.stub("hosts.list", async () => []);
+
+    const noHostWt = await host.harness.behavior.runCli([
+      "spawn",
+      "--role",
+      "peer",
+      "--project",
+      "proj-empty",
+      "--worktree",
+      "--prompt",
+      "No host available",
+    ]);
+    expect(noHostWt.exitCode).toBe(1);
+    expect(noHostWt.stderr).toContain(
+      "Cannot resolve target host for --worktree",
+    );
+    expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(
+      2,
     );
   });
 });

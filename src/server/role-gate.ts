@@ -1,8 +1,10 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import type {
-  MessageDispatchHookContext,
-  MessageDispatchHookDecision,
+import {
+  experimental_getHostPathComparisonKey,
+  experimental_normalizeHostPath,
+  type MessageDispatchHookContext,
+  type MessageDispatchHookDecision,
 } from "@get-bb/plugin-sdk";
 import { type Member, type Role, RoleSchema } from "../shared/contracts.js";
 import type { AllianceStore } from "./store.js";
@@ -20,12 +22,23 @@ export const WRITABLE_ROLES: ReadonlySet<Role> = new Set(["lead", "peer"]);
 export const SUPERVISOR_CREATES_NOTHING =
   "Supervisor creates zero threads; advise the Lead or escalate to HQ instead.";
 
-function normalizePath(targetPath: string): string {
-  try {
-    return realpathSync(targetPath);
-  } catch {
-    return path.resolve(targetPath);
+function normalizePath(targetPath: string, remote = false): string {
+  if (!remote) {
+    try {
+      return realpathSync(targetPath);
+    } catch {
+      return (
+        experimental_getHostPathComparisonKey(targetPath) ??
+        experimental_normalizeHostPath(targetPath) ??
+        path.resolve(targetPath)
+      );
+    }
   }
+  return (
+    experimental_getHostPathComparisonKey(targetPath) ??
+    experimental_normalizeHostPath(targetPath) ??
+    targetPath
+  );
 }
 
 export function canSpawnRole(
@@ -123,13 +136,15 @@ export function findConcurrentWriterCollision(
     cwd: string;
     isWorktree?: boolean;
     hostId?: string | null;
+    isRemoteHost?: boolean;
   },
 ): string | null {
   if (!WRITABLE_ROLES.has(opts.childRole) || opts.isWorktree) {
     return null;
   }
 
-  const targetCwd = normalizePath(opts.cwd);
+  const remote = Boolean(opts.isRemoteHost);
+  const targetCwd = normalizePath(opts.cwd, remote);
   const parent = opts.parentId ? store.member(opts.parentId) : null;
   const members = store.members();
 
@@ -163,11 +178,11 @@ export function findConcurrentWriterCollision(
 
     const room = store.room(member.roomId);
     const memberCwd = member.cwd ?? room?.cwd;
-    if (!memberCwd || normalizePath(memberCwd) !== targetCwd) continue;
+    if (!memberCwd || normalizePath(memberCwd, remote) !== targetCwd) continue;
     if (
       member.isWorktree &&
       room?.cwd &&
-      normalizePath(memberCwd) === normalizePath(room.cwd)
+      normalizePath(memberCwd, remote) === normalizePath(room.cwd, remote)
     ) {
       continue;
     }
@@ -235,11 +250,12 @@ export function findHostRoomWriterCollision(
 export function isHqReservedWorkspace(
   cwd: string,
   hqWorkspaces: readonly string[],
+  isRemoteHost = false,
 ): boolean {
   if (hqWorkspaces.length === 0) return false;
-  const normalized = normalizePath(cwd);
+  const normalized = normalizePath(cwd, isRemoteHost);
   return hqWorkspaces.some(
-    (reserved) => normalizePath(reserved) === normalized,
+    (reserved) => normalizePath(reserved, isRemoteHost) === normalized,
   );
 }
 
@@ -254,6 +270,7 @@ export function validateSpawnRequest(
     hqWorkspaces?: readonly string[];
     hostId?: string | null;
     roomId?: string | null;
+    isRemoteHost?: boolean;
   },
 ): void {
   const parent = opts.parentThreadId ? store.member(opts.parentThreadId) : null;
@@ -284,7 +301,7 @@ export function validateSpawnRequest(
   if (
     opts.childRole !== "hq" &&
     opts.hqWorkspaces &&
-    isHqReservedWorkspace(opts.cwd, opts.hqWorkspaces)
+    isHqReservedWorkspace(opts.cwd, opts.hqWorkspaces, opts.isRemoteHost)
   ) {
     throw new Error(
       `Role ${opts.childRole} cannot run in HQ-reserved workspace ${opts.cwd}; target the project checkout or a worktree instead.`,
@@ -298,6 +315,7 @@ export function validateSpawnRequest(
     cwd: opts.cwd,
     isWorktree: opts.isWorktree,
     hostId: opts.hostId,
+    isRemoteHost: opts.isRemoteHost,
   });
   if (collision) {
     throw new Error(collision);
@@ -308,6 +326,7 @@ export function evaluateDispatchGate(
   store: AllianceStore,
   ctx: MessageDispatchHookContext,
   hqWorkspaces: readonly string[] = [],
+  isRemoteHostFn?: (hostId: string | null) => boolean,
 ): MessageDispatchHookDecision {
   const member = store.member(ctx.thread.id);
   const senderId =
@@ -353,11 +372,16 @@ export function evaluateDispatchGate(
   const envIsWorktree =
     ctx.environment?.workspaceProvisionType === "managed-worktree" ||
     ctx.environment?.isWorktree === true;
-  const resolvedEnvPath = ctx.environment?.path
-    ? path.resolve(ctx.environment.path)
-    : null;
   const resolvedHostId =
     ctx.host?.id ?? ctx.environment?.hostId ?? member?.hostId ?? null;
+  const isRemoteHost = isRemoteHostFn ? isRemoteHostFn(resolvedHostId) : false;
+  const resolvedEnvPath = ctx.environment?.path
+    ? isRemoteHost
+      ? (experimental_normalizeHostPath(ctx.environment.path) ??
+        ctx.environment.path)
+      : (experimental_normalizeHostPath(ctx.environment.path) ??
+        path.resolve(ctx.environment.path))
+    : null;
 
   if (member) {
     const patch: Partial<Member> = {};
@@ -385,7 +409,7 @@ export function evaluateDispatchGate(
     ctx.attempt === "start-turn" &&
     envPath &&
     effectiveRole !== "hq" &&
-    isHqReservedWorkspace(envPath, hqWorkspaces)
+    isHqReservedWorkspace(envPath, hqWorkspaces, isRemoteHost)
   ) {
     return {
       action: "reject",
@@ -407,6 +431,7 @@ export function evaluateDispatchGate(
       cwd: envPath,
       isWorktree,
       hostId: resolvedHostId,
+      isRemoteHost,
     });
     if (collision) {
       return { action: "reject", message: collision };

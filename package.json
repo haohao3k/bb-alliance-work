@@ -15,6 +15,7 @@
     },
     "server": "./src/server/index.ts",
     "app": "./src/app.tsx",
+    "host": "./src/host/index.ts",
     "skills": [
       "skills"
     ]

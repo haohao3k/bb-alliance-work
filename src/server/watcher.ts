@@ -1,5 +1,9 @@
 import path from "node:path";
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import {
+  experimental_joinHostPath,
+  experimental_normalizeHostPath,
+  type BbPluginApi,
+} from "@get-bb/plugin-sdk";
 import { type Member, RoleSchema } from "../shared/contracts.js";
 import { enqueueObserverAnomaly, flushDueObserverDigests } from "./observer.js";
 import { canSpawnRole, decisionChain } from "./role-gate.js";
@@ -53,7 +57,9 @@ async function resolveEnvironmentDetails(
   try {
     const env = await bb.sdk.environments.get({ environmentId });
     return {
-      path: env.path ? path.resolve(env.path) : null,
+      path: env.path
+        ? (experimental_normalizeHostPath(env.path) ?? path.resolve(env.path))
+        : null,
       isWorktree:
         env.workspaceProvisionType === "managed-worktree" ||
         Boolean(env.isWorktree),
@@ -65,13 +71,19 @@ async function resolveEnvironmentDetails(
 }
 
 function defaultArtifactsDir(cwd: string, roomId: string): string {
-  return path.join(cwd, ".alliance", "artifacts", roomId);
+  return (
+    experimental_joinHostPath({
+      rootPath: cwd,
+      relativePath: `.alliance/artifacts/${roomId}`,
+    }) ?? path.join(cwd, ".alliance", "artifacts", roomId)
+  );
 }
 
 export function registerWatcherEvents(
   bb: BbPluginApi,
   store: AllianceStore,
   nowFn: () => number = Date.now,
+  onWorkspaceReady?: (hostId: string | null, envPath: string | null) => void,
 ): void {
   bb.events.on("thread.created", async ({ thread }) => {
     const now = nowFn();
@@ -158,6 +170,7 @@ export function registerWatcherEvents(
       handbackPhase: "active",
       now,
     });
+    onWorkspaceReady?.(envDetails.hostId, cwd);
     notifyAllianceChanged(bb, now, [thread.id]);
   });
 
@@ -199,7 +212,10 @@ export function registerWatcherEvents(
       }
       patch.environmentId = thread.environmentId;
     }
-    store.updateMember(member.id, patch);
+    const updated = store.updateMember(member.id, patch);
+    if (updated) {
+      onWorkspaceReady?.(updated.hostId, updated.cwd);
+    }
     store.resolveAlertsForMember(
       member.id,
       ["stall", "approval_timeout", "quiescent_deadlock", "needs_human"],

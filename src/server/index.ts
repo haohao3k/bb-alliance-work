@@ -1,10 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   cliCommand,
   defineCli,
+  experimental_getHostPathBasename,
+  experimental_normalizeHostPath,
   experimental_PluginRpcRefusal,
+  experimental_resolveHostPath,
   PluginCliError,
   type BbPluginApi,
 } from "@get-bb/plugin-sdk";
@@ -17,6 +21,7 @@ import {
   ALLIANCE_PLUGIN_ID,
   ALLIANCE_PLUGIN_VERSION,
   allianceRpcContract,
+  EvidenceReportSchema,
   FleetConfigSchema,
   type MonitorSnapshot,
   type ObligationCondition,
@@ -29,17 +34,32 @@ import {
   formatFleetTable,
   getDefaultFleetConfig,
   type ProviderCliView,
-  resolveMachineName,
 } from "../shared/fleet.js";
+import { HOST_VERIFY_DEFAULT_TIMEOUT_MS } from "../shared/host-contract.js";
 import { projectMonitorMember } from "../shared/monitor.js";
 import { allowedSkillsForRole, buildRoleInstructions } from "../shared/slp.js";
 import { runConfigure } from "./configure.js";
 import {
   acceptDecision,
-  assertSafeRegularFile,
-  fileDigest,
+  resolveTargetPath,
   runVerification,
+  sha256Hex,
 } from "./evidence.js";
+import {
+  createAllianceHostClient,
+  createEvidenceHostBridge,
+  defaultArtifactsDir,
+  findProjectSourceForHost,
+  getProjectSources,
+  isRemoteFromState,
+  normalizeHostOrLocalPath,
+  PrimaryHostTracker,
+  RemoteLessonsCache,
+  resolveEvidenceFileDigest,
+  resolveInvokingHostId,
+  resolveMachineHost,
+  resolveWorktreeHostId,
+} from "./multi-device.js";
 import {
   authorizeDecision,
   canSpawnRole,
@@ -58,26 +78,6 @@ function parseCommaList(raw: string): string[] {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
-}
-
-function readLessonsSync(envPath: string | null): string | null {
-  if (!envPath) return null;
-  const lessonsPath = path.join(envPath, ".alliance", "lessons.md");
-  try {
-    const lst = lstatSync(lessonsPath);
-    if (lst.isSymbolicLink() || !lst.isFile() || lst.size > 65_536) {
-      return null;
-    }
-    const st = statSync(lessonsPath);
-    if (!st.isFile()) return null;
-    return readFileSync(lessonsPath, "utf8");
-  } catch {
-    return null;
-  }
-}
-
-function defaultArtifactsDir(cwd: string, roomId: string): string {
-  return path.join(cwd, ".alliance", "artifacts", roomId);
 }
 
 function emitJsonOrText(
@@ -250,6 +250,17 @@ async function buildMonitorSnapshot(
 
 export default async function plugin(bb: BbPluginApi): Promise<void> {
   const store = AllianceStore.open(bb);
+  const hostClient = createAllianceHostClient(bb);
+  const primaryHostTracker = new PrimaryHostTracker(bb);
+  const lessonsCache = new RemoteLessonsCache();
+  const hubEvidenceRoot = path.join(
+    bb.server.experimental_dataDir,
+    "plugins",
+    bb.pluginId,
+    "evidence",
+  );
+  void primaryHostTracker.refresh();
+
   const settingsHandle = bb.settings.define({
     hqWorkspaces: {
       type: "string",
@@ -292,6 +303,9 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       return { tools: [], skills: [] };
     }
 
+    const envHostId = ctx.host?.id ?? member?.hostId ?? null;
+    const isRemoteHost = primaryHostTracker.isRemoteHost(envHostId);
+
     if (member) {
       const envIsWorktree =
         ctx.environment.workspaceProvisionType === "managed-worktree";
@@ -300,7 +314,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         (envIsWorktree ||
           member.cwd === null ||
           (ctx.environment.id && member.environmentId === ctx.environment.id))
-          ? path.resolve(ctx.environment.path)
+          ? normalizeHostOrLocalPath(ctx.environment.path, isRemoteHost)
           : null;
       const nextEnvId =
         ctx.environment.id &&
@@ -336,7 +350,12 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     const ownerId = member
       ? (member.ownerId ?? member.parentId)
       : ctx.thread.parentThreadId;
-    const lessonsText = readLessonsSync(ctx.environment.path);
+    const lessonsText = lessonsCache.getSync(
+      bb,
+      envHostId,
+      ctx.environment.path,
+      isRemoteHost,
+    );
 
     return {
       tools: [],
@@ -356,10 +375,22 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       store,
       ctx,
       parseCommaList(settingsValues.hqWorkspaces),
+      (hostId) => primaryHostTracker.isRemoteHost(hostId),
     ),
   );
 
-  registerWatcherEvents(bb, store);
+  registerWatcherEvents(bb, store, Date.now, (hostId, envPath) => {
+    void primaryHostTracker
+      .refresh()
+      .then((state) =>
+        lessonsCache.prefetch(
+          bb,
+          hostId,
+          envPath,
+          isRemoteFromState(hostId, state),
+        ),
+      );
+  });
 
   let sweepInFlight: Promise<unknown> | null = null;
   const triggerSweep = () => {
@@ -507,6 +538,11 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
             id: { type: "string", description: "Explicit room ID." },
             name: { type: "string", description: "Room display name." },
             cwd: { type: "string", description: "Room checkout path." },
+            machine: {
+              type: "string",
+              aliases: ["host"],
+              description: "Target machine name, alias, or host ID.",
+            },
             project: {
               type: "string",
               description: "Associated bb project ID.",
@@ -517,14 +553,26 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
             },
             json: { type: "boolean", description: "Emit JSON output." },
           },
-          run(input, ctx) {
-            const cwd = path.resolve(
-              input.options.cwd ?? ctx.cwd ?? process.cwd(),
-            );
+          async run(input, ctx) {
+            const primaryState = await primaryHostTracker.refresh();
+            const targetHostId = input.options.machine
+              ? (
+                  await resolveMachineHost(
+                    bb,
+                    input.options.machine,
+                    loadFleetConfigSync(settingsValues.fleetConfigPath),
+                  )
+                ).id
+              : null;
+            const isRemote = isRemoteFromState(targetHostId, primaryState);
+            const rawCwd = input.options.cwd ?? ctx.cwd ?? process.cwd();
+            const cwd = normalizeHostOrLocalPath(rawCwd, isRemote);
             const id = input.options.id ?? randomUUID();
             const room = store.upsertRoom({
               id,
-              name: input.options.name ?? path.basename(cwd),
+              name:
+                input.options.name ??
+                (experimental_getHostPathBasename(cwd) || path.basename(cwd)),
               projectId: input.options.project ?? ctx.projectId ?? null,
               cwd,
               artifactsDir:
@@ -599,7 +647,8 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
             },
             machine: {
               type: "string",
-              description: "Target machine name or alias.",
+              aliases: ["host"],
+              description: "Target machine name, alias, or host ID.",
             },
             worktree: {
               type: "boolean",
@@ -650,85 +699,59 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               process.env.BB_THREAD_ID ??
               null;
             const parentMember = parentId ? store.member(parentId) : null;
+            const primaryState = await primaryHostTracker.refresh();
+            const fleetConfig = loadFleetConfigSync(
+              settingsValues.fleetConfigPath,
+            );
+            const projectSources = await getProjectSources(
+              bb,
+              input.options.project,
+            );
 
             let hostId: string | undefined;
             if (input.options.machine) {
-              const targetName = resolveMachineName(
+              const matched = await resolveMachineHost(
+                bb,
                 input.options.machine,
-                loadFleetConfigSync(settingsValues.fleetConfigPath),
+                fleetConfig,
               );
-              const hosts = (
-                await bb.sdk.hosts.list({ type: "persistent" })
-              ).filter((h) => h.type !== "ephemeral");
-              const matched = hosts.find(
-                (h) =>
-                  h.id === targetName ||
-                  h.name.toLowerCase() === targetName.toLowerCase(),
-              );
-              if (!matched) {
-                failCli(
-                  `Unknown machine: ${input.options.machine} (resolved to ${targetName})`,
-                );
-              }
-              if (
-                matched.lifecycle.phase === "removing" ||
-                matched.lifecycle.phase === "destroyed"
-              ) {
-                failCli(
-                  `Machine ${matched.name} (${matched.id}) is unavailable (phase: ${matched.lifecycle.phase}).`,
-                );
-              }
               hostId = matched.id;
             } else if (input.options.worktree) {
-              hostId = parentMember?.hostId ?? undefined;
-              if (!hostId && parentId) {
-                try {
-                  const parentThread = await bb.sdk.threads.get({
-                    threadId: parentId,
-                  });
-                  if (parentThread.environmentId) {
-                    const parentEnv = await bb.sdk.environments.get({
-                      environmentId: parentThread.environmentId,
-                    });
-                    hostId = parentEnv.hostId || undefined;
-                  }
-                } catch {
-                  hostId = undefined;
-                }
+              const resolvedWtHostId = await resolveWorktreeHostId(bb, {
+                projectId: input.options.project,
+                parentId,
+                parentMember,
+                primaryHostState: primaryState,
+                sources: projectSources,
+              });
+              if (!resolvedWtHostId) {
+                failCli(
+                  "Cannot resolve target host for --worktree; pass --machine <host-id-or-name> or connect a persistent machine.",
+                );
               }
-              if (!hostId) {
-                try {
-                  hostId =
-                    (await bb.sdk.system.config()).primaryHostId ?? undefined;
-                } catch {
-                  hostId = undefined;
-                }
-              }
-              if (!hostId) {
-                try {
-                  const hosts = await bb.sdk.hosts.list({ type: "persistent" });
-                  const activeHost = hosts.find(
-                    (h) =>
-                      h.type !== "ephemeral" &&
-                      h.status === "connected" &&
-                      h.lifecycle.phase !== "removing" &&
-                      h.lifecycle.phase !== "destroyed",
-                  );
-                  hostId = activeHost?.id;
-                } catch {
-                  hostId = undefined;
-                }
-              }
+              hostId = resolvedWtHostId;
             }
 
+            const isRemoteTarget = isRemoteFromState(
+              hostId ?? null,
+              primaryState,
+            );
             const explicitCwd = input.options.cwd
-              ? path.resolve(input.options.cwd)
+              ? normalizeHostOrLocalPath(input.options.cwd, isRemoteTarget)
               : null;
-            const localFallbackCwd = path.resolve(
+            const remoteSource =
+              input.options.machine && !explicitCwd && hostId
+                ? findProjectSourceForHost(projectSources, hostId)
+                : null;
+            const remoteSourceCwd = remoteSource
+              ? normalizeHostOrLocalPath(remoteSource.path, isRemoteTarget)
+              : null;
+            const localFallbackCwd = normalizeHostOrLocalPath(
               parentMember?.cwd ?? ctx.cwd ?? process.cwd(),
+              false,
             );
             const cwd: string | null = input.options.machine
-              ? explicitCwd
+              ? (explicitCwd ?? remoteSourceCwd ?? null)
               : (explicitCwd ?? localFallbackCwd);
             const roomId =
               input.options.room ??
@@ -752,6 +775,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                 hqWorkspaces: parseCommaList(settingsValues.hqWorkspaces),
                 hostId: hostId ?? null,
                 roomId,
+                isRemoteHost: isRemoteTarget,
               });
             } catch (err) {
               failCli(err instanceof Error ? err.message : String(err));
@@ -770,7 +794,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
             const environment = input.options.worktree
               ? {
                   type: "host" as const,
-                  ...(hostId ? { hostId } : {}),
+                  hostId: hostId as string,
                   workspace: {
                     type: "managed-worktree" as const,
                     baseBranch: input.options["base-branch"]
@@ -832,11 +856,14 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                 const env = await bb.sdk.environments.get({
                   environmentId: thread.environmentId,
                 });
-                if (env.path) {
-                  resolvedCwd = path.resolve(env.path);
-                }
                 if (env.hostId) {
                   resolvedHostId = env.hostId;
+                }
+                if (env.path) {
+                  resolvedCwd = normalizeHostOrLocalPath(
+                    env.path,
+                    isRemoteFromState(resolvedHostId, primaryState),
+                  );
                 }
                 if (
                   env.workspaceProvisionType === "managed-worktree" ||
@@ -867,7 +894,10 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                   set: { cwd: resolvedCwd, isWorktree },
                 });
               } catch {
-                resolvedCwd = path.resolve(resolvedCwd);
+                resolvedCwd = normalizeHostOrLocalPath(
+                  resolvedCwd,
+                  isRemoteFromState(resolvedHostId, primaryState),
+                );
               }
             }
 
@@ -886,6 +916,19 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               briefPath: input.options.brief ?? null,
               handbackPhase: "active",
             });
+
+            if (
+              resolvedCwd &&
+              resolvedHostId &&
+              isRemoteFromState(resolvedHostId, primaryState)
+            ) {
+              await lessonsCache.prefetch(
+                bb,
+                resolvedHostId,
+                resolvedCwd,
+                true,
+              );
+            }
 
             notifyAllianceChanged(bb, Date.now(), [member.id]);
             return emitJsonOrText(
@@ -923,26 +966,25 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
           },
           async run(input, ctx) {
             const role = input.options.role as Role;
+            const primaryState = await primaryHostTracker.refresh();
             const thread = await bb.sdk.threads.get({
               threadId: input.options.thread,
             });
             const parentId =
               input.options.parent ?? thread.parentThreadId ?? null;
-            let cwd = path.resolve(
-              input.options.cwd ?? ctx.cwd ?? process.cwd(),
-            );
             let isWorktree = Boolean(input.options.worktree);
             let hostId: string | null = null;
+            let envPath: string | null = null;
             if (thread.environmentId) {
               try {
                 const env = await bb.sdk.environments.get({
                   environmentId: thread.environmentId,
                 });
-                if (!input.options.cwd && env.path) {
-                  cwd = path.resolve(env.path);
-                }
                 if (env.hostId) {
                   hostId = env.hostId;
+                }
+                if (env.path) {
+                  envPath = env.path;
                 }
                 if (
                   env.workspaceProvisionType === "managed-worktree" ||
@@ -951,9 +993,13 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                   isWorktree = true;
                 }
               } catch {
-                cwd = path.resolve(cwd);
+                envPath = null;
               }
             }
+            const isRemote = isRemoteFromState(hostId, primaryState);
+            const rawCwd =
+              input.options.cwd ?? envPath ?? ctx.cwd ?? process.cwd();
+            const cwd = normalizeHostOrLocalPath(rawCwd, isRemote);
             const roomId =
               input.options.room ??
               (parentId ? store.member(parentId)?.roomId : undefined) ??
@@ -968,6 +1014,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                 isWorktree,
                 hqWorkspaces: parseCommaList(settingsValues.hqWorkspaces),
                 hostId,
+                isRemoteHost: isRemote,
               });
             } catch (err) {
               failCli(err instanceof Error ? err.message : String(err));
@@ -1010,6 +1057,10 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               briefPath: input.options.brief ?? null,
             });
 
+            if (isRemote && hostId) {
+              await lessonsCache.prefetch(bb, hostId, cwd, true);
+            }
+
             notifyAllianceChanged(bb, Date.now(), [member.id]);
             return emitJsonOrText(
               input.options.json,
@@ -1044,12 +1095,28 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               type: "string",
               description: "Regular evidence file path.",
             },
+            machine: {
+              type: "string",
+              aliases: ["host"],
+              description:
+                "Machine name, alias, or host ID holding the evidence file.",
+            },
             json: { type: "boolean", description: "Emit JSON output." },
           },
-          async run(input) {
+          async run(input, ctx) {
             if (input.options.evidence) {
               try {
-                await assertSafeRegularFile(input.options.evidence);
+                await resolveEvidenceFileDigest(bb, store, {
+                  rawPath: input.options.evidence,
+                  machine: input.options.machine,
+                  threadId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
+                  cwd: ctx.cwd ?? null,
+                  hubEvidenceRoot,
+                  primaryHostState: await primaryHostTracker.refresh(),
+                  fleetConfig: loadFleetConfigSync(
+                    settingsValues.fleetConfigPath,
+                  ),
+                });
               } catch (err) {
                 failCli(err instanceof Error ? err.message : String(err));
               }
@@ -1090,7 +1157,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
             const text =
               members.length === 0
                 ? "No members registered.\n"
-                : `${members.map((m) => `${m.id} [${m.role}] room=${m.roomId} decision=${m.decision} phase=${m.handbackPhase}`).join("\n")}\n`;
+                : `${members.map((m) => `${m.id} [${m.role}] room=${m.roomId} host=${m.hostId ?? "local"} decision=${m.decision} phase=${m.handbackPhase}`).join("\n")}\n`;
             return emitJsonOrText(input.options.json, members, text);
           },
         }),
@@ -1166,6 +1233,11 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               description: "Verification evidence kind.",
             },
             cwd: { type: "string", description: "Candidate checkout path." },
+            machine: {
+              type: "string",
+              aliases: ["host"],
+              description: "Target machine name, alias, or host ID.",
+            },
             base: {
               type: "string",
               description: "Git base commit for contribution diff.",
@@ -1203,52 +1275,163 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               process.env.BB_THREAD_ID ??
               null;
             const member = threadId ? store.member(threadId) : null;
-            const cwd = path.resolve(
-              input.options.cwd ?? ctx.cwd ?? member?.cwd ?? process.cwd(),
+            const primaryState = await primaryHostTracker.refresh();
+            const fleetConfig = loadFleetConfigSync(
+              settingsValues.fleetConfigPath,
             );
-            let primaryHostId: string | null = null;
-            try {
-              primaryHostId = (await bb.sdk.system.config()).primaryHostId;
-            } catch {
-              primaryHostId = null;
-            }
-            if (
-              member?.hostId &&
-              primaryHostId &&
-              member.hostId !== primaryHostId
+            const targetHostId = input.options.machine
+              ? (
+                  await resolveMachineHost(
+                    bb,
+                    input.options.machine,
+                    fleetConfig,
+                  )
+                ).id
+              : (member?.hostId ??
+                (await resolveInvokingHostId(bb, store, {
+                  threadId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
+                  fleetConfig,
+                  primaryHostState: primaryState,
+                })));
+            const isRemote = isRemoteFromState(targetHostId, primaryState);
+
+            let cwd: string;
+            if (input.options.cwd) {
+              if (isRemote) {
+                const baseDir = member?.cwd ?? ctx.cwd ?? null;
+                const resolved = baseDir
+                  ? experimental_resolveHostPath({
+                      rootPath: baseDir,
+                      path: input.options.cwd,
+                    })
+                  : experimental_normalizeHostPath(input.options.cwd);
+                if (!resolved) {
+                  failCli(
+                    `Remote verify --cwd must be absolute or resolvable from checkout: ${input.options.cwd}`,
+                  );
+                }
+                cwd = resolved;
+              } else {
+                cwd = path.resolve(ctx.cwd ?? process.cwd(), input.options.cwd);
+              }
+            } else if (input.options.thread && member?.cwd) {
+              cwd = normalizeHostOrLocalPath(member.cwd, isRemote);
+            } else if (
+              member?.cwd &&
+              (!input.options.machine || targetHostId === member.hostId)
             ) {
+              cwd = normalizeHostOrLocalPath(member.cwd, isRemote);
+            } else if (ctx.cwd) {
+              cwd = normalizeHostOrLocalPath(ctx.cwd, isRemote);
+            } else if (!isRemote) {
+              cwd = process.cwd();
+            } else {
               failCli(
-                `bb alliance verify executes on the hub server (${primaryHostId}), but member ${member.id} runs on host ${member.hostId}. Run remote verification via \`bb terminal run --machine <alias> --cwd ${cwd} -- <cmd>\` instead of verifying on the hub.`,
+                "Remote verify requires --cwd or a bound --thread with a recorded checkout path.",
               );
             }
+
             const room = member
               ? store.room(member.roomId)
               : store.roomByCwd(cwd);
             const runId = randomUUID().slice(0, 8);
             const outputDir =
               input.options.out ??
-              path.join(
-                bb.server.experimental_dataDir,
-                "plugins",
-                bb.pluginId,
-                "evidence",
-                `${Date.now()}-${runId}`,
-              );
+              path.join(hubEvidenceRoot, `${Date.now()}-${runId}`);
 
             try {
-              const result = await runVerification({
-                cwd,
-                outputDir,
-                command: input.passthrough,
-                scenario: input.options.scenario,
-                kind: input.options.kind,
-                inputs: input.options.input,
-                artifacts: input.options.artifact,
-                unverified: input.options.unverified,
-                threadId,
-                base: input.options.base,
-                signal: ctx.signal,
-              });
+              let result: {
+                path: string;
+                report: ReturnType<typeof EvidenceReportSchema.parse>;
+              };
+              if (isRemote && targetHostId) {
+                const hostResult = await hostClient.call(
+                  "verify",
+                  {
+                    cwd,
+                    command: input.passthrough,
+                    scenario: input.options.scenario,
+                    kind: input.options.kind,
+                    inputs: input.options.input,
+                    artifacts: input.options.artifact,
+                    unverified: input.options.unverified,
+                    threadId,
+                    ...(input.options.base !== undefined
+                      ? { base: input.options.base }
+                      : {}),
+                    timeoutMs: HOST_VERIFY_DEFAULT_TIMEOUT_MS,
+                  },
+                  {
+                    hostId: targetHostId,
+                    signal: ctx.signal,
+                    timeoutMs: HOST_VERIFY_DEFAULT_TIMEOUT_MS,
+                  },
+                );
+                const preResolvedOut = await resolveTargetPath(outputDir);
+                await mkdir(preResolvedOut, { recursive: true, mode: 0o700 });
+                const resolvedOut = await realpath(preResolvedOut);
+                const logBytes = Buffer.from(
+                  hostResult.commandLogBase64,
+                  "base64",
+                );
+                const hubLogPath = path.join(resolvedOut, "command.log");
+                await writeFile(hubLogPath, logBytes, {
+                  flag: "wx",
+                  mode: 0o600,
+                });
+                const hubLogDigest = sha256Hex(logBytes);
+                const remoteArtifacts = hostResult.report.artifacts
+                  .slice(1)
+                  .map((a) => ({
+                    path: a.path,
+                    digest: a.digest,
+                    hostId: targetHostId,
+                  }));
+                const persistedReport = EvidenceReportSchema.parse({
+                  ...hostResult.report,
+                  candidate: {
+                    ...hostResult.report.candidate,
+                    hostId: targetHostId,
+                  },
+                  artifacts: [
+                    { path: hubLogPath, digest: hubLogDigest },
+                    ...remoteArtifacts,
+                  ],
+                  unverified: hostResult.commandLogTruncated
+                    ? [
+                        ...hostResult.report.unverified,
+                        "Remote command.log exceeded 2 MiB; hub retained trailing 2 MiB.",
+                      ]
+                    : hostResult.report.unverified,
+                });
+                const reportPath = path.join(resolvedOut, "report.json");
+                await writeFile(
+                  reportPath,
+                  `${JSON.stringify(persistedReport, null, 2)}\n`,
+                  { flag: "wx", mode: 0o600 },
+                );
+                await writeFile(
+                  path.join(resolvedOut, "fingerprints.json"),
+                  `${JSON.stringify(hostResult.fingerprints, null, 2)}\n`,
+                  { flag: "wx", mode: 0o600 },
+                );
+                result = { path: reportPath, report: persistedReport };
+              } else {
+                result = await runVerification({
+                  cwd,
+                  outputDir,
+                  command: input.passthrough,
+                  scenario: input.options.scenario,
+                  kind: input.options.kind,
+                  inputs: input.options.input,
+                  artifacts: input.options.artifact,
+                  unverified: input.options.unverified,
+                  threadId,
+                  hostId: targetHostId,
+                  base: input.options.base,
+                  signal: ctx.signal,
+                });
+              }
               store.saveEvidenceReport({
                 id: result.report.id,
                 roomId: room?.id ?? null,
@@ -1271,7 +1454,12 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                   : `${result.report.verdict} (${result.report.scenario}) -> ${result.path}\n`,
               };
             } catch (err) {
-              failCli(err instanceof Error ? err.message : String(err));
+              const detail = err instanceof Error ? err.message : String(err);
+              failCli(
+                isRemote && targetHostId
+                  ? `Remote verification on host ${targetHostId} failed: ${detail}`
+                  : detail,
+              );
             }
           },
         }),
@@ -1289,6 +1477,12 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               type: "string",
               description: "Absolute path to verify report.json.",
             },
+            machine: {
+              type: "string",
+              aliases: ["host"],
+              description:
+                "Machine name, alias, or host ID holding a custom --report file.",
+            },
             product: {
               type: "boolean",
               description:
@@ -1300,11 +1494,29 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
             const actorThreadId =
               ctx.threadId ?? process.env.BB_THREAD_ID ?? null;
             try {
+              const primaryState = await primaryHostTracker.refresh();
+              const reportHostId = input.options.machine
+                ? (
+                    await resolveMachineHost(
+                      bb,
+                      input.options.machine,
+                      loadFleetConfigSync(settingsValues.fleetConfigPath),
+                    )
+                  ).id
+                : null;
+              const bridge = createEvidenceHostBridge(
+                bb,
+                hostClient,
+                hubEvidenceRoot,
+                primaryState,
+              );
               const res = await acceptDecision(store, {
                 memberId: input.options.thread,
                 actorThreadId,
                 reportPath: input.options.report ?? null,
+                reportHostId,
                 product: input.options.product,
+                bridge,
               });
               notifyAllianceChanged(bb, Date.now(), [res.memberId]);
               return emitJsonOrText(
@@ -1558,6 +1770,12 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               required: true,
               description: "Absolute regular file path.",
             },
+            machine: {
+              type: "string",
+              aliases: ["host"],
+              description:
+                "Machine name, alias, or host ID holding the evidence file.",
+            },
             revision: {
               type: "integer",
               min: 1,
@@ -1569,10 +1787,17 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
           },
           async run(input, ctx) {
             try {
-              const safePath = await assertSafeRegularFile(
-                input.options.evidence,
-              );
-              const hashed = await fileDigest(safePath);
+              const resolved = await resolveEvidenceFileDigest(bb, store, {
+                rawPath: input.options.evidence,
+                machine: input.options.machine,
+                threadId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
+                cwd: ctx.cwd ?? null,
+                hubEvidenceRoot,
+                primaryHostState: await primaryHostTracker.refresh(),
+                fleetConfig: loadFleetConfigSync(
+                  settingsValues.fleetConfigPath,
+                ),
+              });
               const updated = store.applyObligationAction({
                 key: input.options.key,
                 action: "observe",
@@ -1580,8 +1805,8 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                 actorId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
                 conditionId: input.options.condition,
                 validUntil: input.options["valid-until"],
-                evidencePath: safePath,
-                evidenceDigest: hashed.digest,
+                evidencePath: resolved.path,
+                evidenceDigest: resolved.digest,
               });
               notifyAllianceChanged(
                 bb,
@@ -1617,6 +1842,12 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               required: true,
               description: "Absolute regular file path.",
             },
+            machine: {
+              type: "string",
+              aliases: ["host"],
+              description:
+                "Machine name, alias, or host ID holding the evidence file.",
+            },
             revision: {
               type: "integer",
               min: 1,
@@ -1628,10 +1859,17 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
           },
           async run(input, ctx) {
             try {
-              const safePath = await assertSafeRegularFile(
-                input.options.evidence,
-              );
-              const hashed = await fileDigest(safePath);
+              const resolved = await resolveEvidenceFileDigest(bb, store, {
+                rawPath: input.options.evidence,
+                machine: input.options.machine,
+                threadId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
+                cwd: ctx.cwd ?? null,
+                hubEvidenceRoot,
+                primaryHostState: await primaryHostTracker.refresh(),
+                fleetConfig: loadFleetConfigSync(
+                  settingsValues.fleetConfigPath,
+                ),
+              });
               const nextOwnerId =
                 input.options["next-owner"].toLowerCase() === "human"
                   ? null
@@ -1642,8 +1880,8 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                 expectedRevision: input.options.revision,
                 actorId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
                 nextOwnerId,
-                evidencePath: safePath,
-                evidenceDigest: hashed.digest,
+                evidencePath: resolved.path,
+                evidenceDigest: resolved.digest,
               });
               notifyAllianceChanged(
                 bb,
@@ -1674,6 +1912,12 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               required: true,
               description: "Absolute regular file path.",
             },
+            machine: {
+              type: "string",
+              aliases: ["host"],
+              description:
+                "Machine name, alias, or host ID holding the evidence file.",
+            },
             revision: {
               type: "integer",
               min: 1,
@@ -1685,17 +1929,24 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
           },
           async run(input, ctx) {
             try {
-              const safePath = await assertSafeRegularFile(
-                input.options.evidence,
-              );
-              const hashed = await fileDigest(safePath);
+              const resolved = await resolveEvidenceFileDigest(bb, store, {
+                rawPath: input.options.evidence,
+                machine: input.options.machine,
+                threadId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
+                cwd: ctx.cwd ?? null,
+                hubEvidenceRoot,
+                primaryHostState: await primaryHostTracker.refresh(),
+                fleetConfig: loadFleetConfigSync(
+                  settingsValues.fleetConfigPath,
+                ),
+              });
               const updated = store.applyObligationAction({
                 key: input.options.key,
                 action: "fulfill",
                 expectedRevision: input.options.revision,
                 actorId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
-                evidencePath: safePath,
-                evidenceDigest: hashed.digest,
+                evidencePath: resolved.path,
+                evidenceDigest: resolved.digest,
               });
               notifyAllianceChanged(
                 bb,
@@ -1726,6 +1977,12 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               required: true,
               description: "Absolute regular file path.",
             },
+            machine: {
+              type: "string",
+              aliases: ["host"],
+              description:
+                "Machine name, alias, or host ID holding the evidence file.",
+            },
             revision: {
               type: "integer",
               min: 1,
@@ -1737,17 +1994,24 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
           },
           async run(input, ctx) {
             try {
-              const safePath = await assertSafeRegularFile(
-                input.options.evidence,
-              );
-              const hashed = await fileDigest(safePath);
+              const resolved = await resolveEvidenceFileDigest(bb, store, {
+                rawPath: input.options.evidence,
+                machine: input.options.machine,
+                threadId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
+                cwd: ctx.cwd ?? null,
+                hubEvidenceRoot,
+                primaryHostState: await primaryHostTracker.refresh(),
+                fleetConfig: loadFleetConfigSync(
+                  settingsValues.fleetConfigPath,
+                ),
+              });
               const updated = store.applyObligationAction({
                 key: input.options.key,
                 action: "cancel",
                 expectedRevision: input.options.revision,
                 actorId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
-                evidencePath: safePath,
-                evidenceDigest: hashed.digest,
+                evidencePath: resolved.path,
+                evidenceDigest: resolved.digest,
               });
               notifyAllianceChanged(
                 bb,

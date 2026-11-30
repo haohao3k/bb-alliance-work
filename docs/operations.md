@@ -36,8 +36,10 @@ Note: `bb-account` and `connect` default to `disable` because the fleet runs ove
 
 Notes:
 
-- `bb alliance spawn --machine <alias> --project <id>` omits caller `cwd` so `bb` resolves the project's checkout on the target machine (add `--worktree` for isolated worktrees).
-- `bb alliance` CLI/RPC handlers, `.alliance/lessons.md` reads, and `bb alliance verify`/`accept` execute on the hub server; verify remote checkouts with `bb terminal run --machine <alias> --cwd <path> -- <cmd>`.
+- **Machine targeting (`--machine` / `--host`):** accepts an exact persistent host ID, enrolled machine name, or fleet alias. Exact host ID always wins; ambiguous machine names fail explicitly so commands never target the wrong host. Supports `linux`, `macos`, and `windows` machines.
+- **Worktree & checkout resolution:** `bb alliance spawn --machine <target> --project <id>` passes `path: null` when `--cwd` is omitted so `bb` uses that machine's project source. `bb alliance spawn --worktree` without `--machine` resolves `hostId` from `parentMember.hostId` → parent thread environment → `project.sources` (preferring `primaryHostId`, then default/connected persistent source) → `primaryHostId` → first connected persistent host, and fails explicitly if no host can be resolved.
+- **Native remote `verify` & `accept` (`bb.host`):** `src/host/index.ts` ships automatically over `bb`'s daemon WebSockets to every connected machine. `bb alliance verify` on a remote member (or with `--machine <target>`) executes the command and captures the Git/input candidate digest on that machine via `bb.hosts.experimental_client`, then persists `report.json`, `command.log`, and `fingerprints.json` on the hub with `candidate.hostId` stamped. `bb alliance accept` verifies host binding, re-captures the remote candidate (and linked worktree identity when needed) on that machine, and checks remote `--artifact` digests via `bb.sdk.files.read`.
+- **Cross-host evidence & lessons (`bb.sdk.files`):** `member owner --evidence` and `obligations observe|handoff|fulfill|cancel --evidence` read remote regular files via `bb.sdk.files.read` (using `--machine`, invoking thread's host, or hub evidence path). Remote `.alliance/lessons.md` files are prefetched via `bb.sdk.files.read` and cached per `(hostId, cwd)` so `bb.agents.configure` never reads hub disk for remote workspaces.
 
 Daily checks:
 
@@ -45,6 +47,8 @@ Daily checks:
 bb machine list
 bb alliance fleet
 bb alliance spawn --role peer --project <id> --machine macos-worker --worktree --prompt "..."
+bb alliance verify --thread <remote-thread-id> --scenario build -- npm test
+bb alliance accept --thread <remote-thread-id>
 bb terminal run --machine hub --cwd /path/to/repo -- npm test
 ```
 

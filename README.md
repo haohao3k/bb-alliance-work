@@ -30,11 +30,13 @@ bb alliance configure --apply
 - `bb alliance status [--json]`
 - `bb alliance configure [--apply] [--json]`
 - `bb alliance room create|list|close`
-- `bb alliance spawn --role <role> --project <id> --prompt <text> [--machine <alias>] [--worktree]`
+- `bb alliance spawn --role <role> --project <id> --prompt <text> [--machine <id|name|alias>] [--worktree]`
 - `bb alliance handback --phase <review|blocked|waiting|active> --reason <text>`
-- `bb alliance verify --scenario <name> [--base <sha>] -- <command...>`
-- `bb alliance accept|reject|close --thread <id>`
+- `bb alliance verify --scenario <name> [--machine <id|name|alias>] [--base <sha>] -- <command...>`
+- `bb alliance accept|reject|close --thread <id> [--machine <id|name|alias>]`
 - `bb alliance obligations list|add|observe|handoff|fulfill|cancel`
 - `bb alliance fleet [--json]`
+
+Multi-device execution is built on `bb`'s native `bb.host` daemon worker (`src/host/index.ts`), `bb.hosts.experimental_client`, `bb.sdk.files`, and `project.sources` host resolution so remote `spawn`, `verify`, `accept`, evidence checks, and `.alliance/lessons.md` work across Linux, macOS, and Windows machines.
 
 See [`docs/operations.md`](docs/operations.md) for daily operations and multi-machine fleet setup, and [`docs/porting-plan.md`](docs/porting-plan.md) for the `v0.2.9` → `bb 0.50.1` architecture and 48-plugin policy matrix.
