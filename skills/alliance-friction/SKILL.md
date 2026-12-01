@@ -20,8 +20,16 @@ Close each candidate as verified, dismissed (why), or unverified risk (the one c
 
 ## Correct and record
 
-Wait for natural turn boundaries; interrupt a running thread mid-turn **only** for active harm or an infinite loop (state why). Send the violator one concise `bb thread tell --mode queue` naming the rule, primary evidence, and smallest fix (and notify a Peer's Lead). Prefer the earliest structural layer (code guard/check, then brief, last a prompt rule); the Lead builds it. Escalate repeats, ignored corrections, cross-lane collisions, or degraded compacted owners to HQ with evidence.
+Wait for natural turn boundaries; interrupt a running thread mid-turn **only** for active harm or an infinite loop (state why). Send the violator one concise `bb alliance tell <id> ...` naming the rule, primary evidence, and smallest fix (and notify a Peer's Lead). Prefer the earliest structural layer (code guard/check, then brief, last a prompt rule); the Lead builds it. Escalate repeats, ignored corrections, cross-lane collisions, or degraded compacted owners to HQ with evidence.
 
 Record verified recurring patterns once in `<repo>/.alliance/lessons.md` (date, cause, structural fix, and primary evidence path), merging duplicates. Verify a correction by checking whether the same signal improves over the next comparable window.
+
+## Retrospective pruning (keep / simplify / remove)
+
+When the Human requests a post-task orchestration audit, run from a fresh thread that took no part in the task and stay read-only until the Human approves any change:
+
+1. **Reconstruct the joined timeline:** read full cross-role logs (`bb thread log <id> --all`) across HQ, Lead, Peers, and Lenses alongside primary artifacts, briefs, and verify reports; mark unobservable steps as `not observed`.
+2. **Judge mechanisms by outcome vs cost:** for each workflow mechanism used (briefs, heartbeats, reviews, obligations, gates, handbacks), check whether it prevented a defect or changed a decision and assign one verdict: **`keep`**, **`simplify`**, or **`remove`**. Prefer removing an unnecessary step over adding a new rule.
+3. **Propose reversible edits:** report findings with thread references, good patterns worth preserving, and the smallest proposed change plus the exact signal that will verify improvement on the next comparable run (if the signal persists, revert).
 
 Attribution and license details are in [NOTICE.md](NOTICE.md).

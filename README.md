@@ -17,9 +17,9 @@ bb alliance configure --apply
 
 | Role         | SLP Layers                                                  | Authority                                                                        | Word Budget |
 | ------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------- |
-| `hq`         | Ownership + Laws + Contract + Duties + HQ + Model Routing   | Portfolio framing, Lead/Supervisor/Peer/Lens spawn, product acceptance           | `<= 2100`   |
-| `lead`       | Ownership + Laws + Contract + Duties + Lead + Model Routing | Repo framing, Peer/Lens spawn, integration, technical acceptance                 | `<= 2100`   |
-| `supervisor` | Ownership + Laws + Contract + Duties + Supervisor           | Anomaly-driven advice & `.alliance/lessons.md`; creates 0 threads, never decides | `<= 1800`   |
+| `hq`         | Ownership + Laws + Contract + Duties + HQ + Model Routing   | Portfolio framing, Lead/Supervisor/Peer/Lens spawn, product acceptance           | `<= 2200`   |
+| `lead`       | Ownership + Laws + Contract + Duties + Lead + Model Routing | Repo framing, Peer/Lens spawn, integration, technical acceptance                 | `<= 2200`   |
+| `supervisor` | Ownership + Laws + Contract + Duties + Supervisor           | Anomaly-driven advice & `.alliance/lessons.md`; creates 0 threads, never decides | `<= 1950`   |
 | `peer`       | Ownership + Laws + Contract + Peer                          | Delegated implementation & `verify`; creates 0 threads, never self-accepts       | `<= 1200`   |
 | `lens`       | Ownership + Laws + Lens                                     | Independent read-only assessment; creates 0 threads, never edits code            | `<= 1000`   |
 
@@ -31,6 +31,8 @@ bb alliance configure --apply
 - `bb alliance configure [--apply] [--json]`
 - `bb alliance room create|list|close`
 - `bb alliance spawn --role <role> --project <id> --prompt <text> [--machine <id|name|alias>] [--worktree]`
+- `bb alliance tell <thread-id> (--file <path> | <message...>) [--machine <id|name|alias>] [--steer]`
+- `bb alliance heartbeat (--every <minutes> [--hours <n>] | off | status)`
 - `bb alliance handback --phase <review|blocked|waiting|active> --reason <text>`
 - `bb alliance verify --scenario <name> [--machine <id|name|alias>] [--base <sha>] -- <command...>`
 - `bb alliance accept|reject|close --thread <id> [--machine <id|name|alias>]`

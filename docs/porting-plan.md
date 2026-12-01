@@ -136,9 +136,9 @@ Machine-readable policy lives in `config/bb-plugins.json`. Source of truth: `des
 | ------------ | ------------------------------------------------ | ------------------------------ | ------------------------ | ----------------------------------- | ----------- | ------------------------------------------------------------------- |
 | `lens`       | Yes                                              | No                             | No                       | `roles/lens.md`                     | `<= 1000`   | `alliance-test-audit`, `alliance-blast-radius`                      |
 | `peer`       | Yes                                              | Yes                            | No                       | `roles/peer.md`                     | `<= 1200`   | `alliance-test-audit`, `alliance-blast-radius`                      |
-| `supervisor` | Yes                                              | Yes                            | Yes                      | `roles/supervisor.md`               | `<= 1800`   | `alliance-friction`                                                 |
-| `lead`       | Yes                                              | Yes                            | Yes                      | `roles/lead.md`, `model-routing.md` | `<= 2100`   | `alliance-test-audit`, `alliance-blast-radius`, `alliance-friction` |
-| `hq`         | Yes                                              | Yes                            | Yes                      | `roles/hq.md`, `model-routing.md`   | `<= 2100`   | `alliance-friction`, `alliance-test-audit`, `alliance-blast-radius` |
+| `supervisor` | Yes                                              | Yes                            | Yes                      | `roles/supervisor.md`               | `<= 1950`   | `alliance-friction`                                                 |
+| `lead`       | Yes                                              | Yes                            | Yes                      | `roles/lead.md`, `model-routing.md` | `<= 2200`   | `alliance-test-audit`, `alliance-blast-radius`, `alliance-friction` |
+| `hq`         | Yes                                              | Yes                            | Yes                      | `roles/hq.md`, `model-routing.md`   | `<= 2200`   | `alliance-friction`, `alliance-test-audit`, `alliance-blast-radius` |
 
 ### SLWP & SLOP Deterministic Subsystems
 

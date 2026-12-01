@@ -46,6 +46,13 @@ import {
   sha256Hex,
 } from "./evidence.js";
 import {
+  HEARTBEAT_DEFAULT_HOURS,
+  listHeartbeats,
+  runHeartbeatTick,
+  setHeartbeat,
+  stopHeartbeat,
+} from "./heartbeat.js";
+import {
   createAllianceHostClient,
   createEvidenceHostBridge,
   defaultArtifactsDir,
@@ -54,6 +61,7 @@ import {
   isRemoteFromState,
   normalizeHostOrLocalPath,
   PrimaryHostTracker,
+  readTextHostOrLocalFile,
   RemoteLessonsCache,
   resolveEvidenceFileDigest,
   resolveInvokingHostId,
@@ -407,6 +415,10 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
   bb.background.schedule("watcher", "* * * * *", async () => {
     if (!settingsValues.watcherEnabled) return;
     await triggerSweep();
+  });
+
+  bb.background.schedule("heartbeat", "* * * * *", async () => {
+    await runHeartbeatTick(bb, store);
   });
 
   bb.background.service("watcher-loop", {
@@ -2071,6 +2083,200 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               acked,
               `Acknowledged alert ${acked.id}\n`,
             );
+          },
+        }),
+
+        tell: cliCommand({
+          summary:
+            "Send a queue-safe message to an Alliance thread (supports --file cross-host and opt-in --steer).",
+          positionals: [
+            {
+              name: "thread",
+              required: true,
+              description: "Target thread ID.",
+            },
+            {
+              name: "message",
+              variadic: true,
+              description: "Message text (omit when using --file).",
+            },
+          ],
+          options: {
+            file: {
+              type: "string",
+              description:
+                "Path to UTF-8 text file containing the message (read on invoking host or --machine).",
+            },
+            machine: {
+              type: "string",
+              aliases: ["host"],
+              description:
+                "Machine name, alias, or host ID holding the --file path.",
+            },
+            steer: {
+              type: "boolean",
+              description:
+                "Interrupt/steer an active turn instead of queuing behind it.",
+            },
+            "send-at": {
+              type: "string",
+              description: "Defer delivery until ISO 8601 timestamp.",
+            },
+            json: { type: "boolean", description: "Emit JSON output." },
+          },
+          async run(input, ctx) {
+            const targetThreadId = input.positionals.thread;
+            const inlineWords = input.positionals.message;
+            if (input.options.file && inlineWords.length > 0) {
+              failCli("Pass --file or an inline message, not both.");
+            }
+            let sendAt: number | undefined;
+            if (input.options["send-at"]) {
+              const parsed = Date.parse(input.options["send-at"]);
+              if (!Number.isFinite(parsed) || parsed <= Date.now()) {
+                failCli(
+                  `--send-at must be a valid future ISO 8601 timestamp: ${input.options["send-at"]}`,
+                );
+              }
+              sendAt = parsed;
+            }
+            let text: string;
+            if (input.options.file) {
+              try {
+                const file = await readTextHostOrLocalFile(bb, store, {
+                  rawPath: input.options.file,
+                  machine: input.options.machine,
+                  threadId: ctx.threadId ?? process.env.BB_THREAD_ID ?? null,
+                  cwd: ctx.cwd ?? null,
+                  primaryHostState: await primaryHostTracker.refresh(),
+                  fleetConfig: loadFleetConfigSync(
+                    settingsValues.fleetConfigPath,
+                  ),
+                });
+                text = file.text;
+              } catch (err) {
+                failCli(err instanceof Error ? err.message : String(err));
+              }
+            } else {
+              text = inlineWords.join(" ");
+            }
+            if (text.trim() === "" || text.trim() === "-") {
+              failCli(
+                "No message provided. Pass message text or --file <path> (stdin '-' is not read).",
+              );
+            }
+            const senderThreadId =
+              ctx.threadId ?? process.env.BB_THREAD_ID ?? undefined;
+            const mode = input.options.steer
+              ? ("steer-if-active" as const)
+              : ("queue-if-active" as const);
+            const result = await bb.sdk.threads.send({
+              threadId: targetThreadId,
+              input: [{ type: "text", text, mentions: [] }],
+              mode,
+              ...(senderThreadId ? { senderThreadId } : {}),
+              ...(sendAt !== undefined ? { sendAt } : {}),
+            });
+            return emitJsonOrText(
+              input.options.json,
+              {
+                threadId: targetThreadId,
+                mode,
+                delivery: result.delivery,
+                ...(sendAt !== undefined ? { sendAt } : {}),
+              },
+              `Message ${result.delivery} to ${targetThreadId} (${mode}).\n`,
+            );
+          },
+        }),
+
+        heartbeat: cliCommand({
+          summary:
+            "Enable, disable, or inspect an idle check-in heartbeat for HQ or Lead threads.",
+          positionals: [
+            {
+              name: "action",
+              description: "Optional action: 'off' or 'status'.",
+            },
+          ],
+          options: {
+            every: {
+              type: "integer",
+              min: 1,
+              max: 240,
+              description: "Cadence in minutes while idle.",
+            },
+            hours: {
+              type: "integer",
+              min: 1,
+              max: 72,
+              description: `Duration in hours before auto-stop (default ${HEARTBEAT_DEFAULT_HOURS}).`,
+            },
+            off: {
+              type: "boolean",
+              description: "Disable the heartbeat for the target thread.",
+            },
+            thread: {
+              type: "string",
+              description:
+                "Target HQ/Lead thread ID (defaults to BB_THREAD_ID).",
+            },
+            json: { type: "boolean", description: "Emit JSON output." },
+          },
+          async run(input, ctx) {
+            const action = input.positionals.action?.toLowerCase();
+            if (action === "status") {
+              const items = await listHeartbeats(bb);
+              const targetFilter = input.options.thread;
+              const filtered = targetFilter
+                ? items.filter((item) => item.threadId === targetFilter)
+                : items;
+              const text =
+                filtered.length === 0
+                  ? "No active heartbeats.\n"
+                  : `${filtered.map((h) => `${h.threadId} [${h.role}] every=${h.everyMinutes}m next=${new Date(h.nextAt).toISOString()} until=${new Date(h.until).toISOString()}`).join("\n")}\n`;
+              return emitJsonOrText(input.options.json, filtered, text);
+            }
+
+            const threadId =
+              input.options.thread ?? ctx.threadId ?? process.env.BB_THREAD_ID;
+            if (!threadId) {
+              failCli("heartbeat requires --thread or BB_THREAD_ID.");
+            }
+
+            if (action === "off" || input.options.off) {
+              await stopHeartbeat(bb, threadId);
+              return emitJsonOrText(
+                input.options.json,
+                { threadId, active: false },
+                `Heartbeat off for ${threadId}.\n`,
+              );
+            }
+            if (action !== undefined) {
+              failCli(
+                `Unknown heartbeat action: ${action}. Use 'off', 'status', or pass --every <minutes>.`,
+              );
+            }
+            if (input.options.every === undefined) {
+              failCli(
+                "heartbeat requires --every <minutes> (or 'off' / 'status').",
+              );
+            }
+            try {
+              const entry = await setHeartbeat(bb, store, {
+                threadId,
+                everyMinutes: input.options.every,
+                hours: input.options.hours,
+              });
+              const hours = input.options.hours ?? HEARTBEAT_DEFAULT_HOURS;
+              return emitJsonOrText(
+                input.options.json,
+                entry,
+                `Heartbeat enabled for ${entry.threadId} (${entry.role}) every ${entry.everyMinutes}m for ${hours}h. Stop with: bb alliance heartbeat off\n`,
+              );
+            } catch (err) {
+              failCli(err instanceof Error ? err.message : String(err));
+            }
           },
         }),
 

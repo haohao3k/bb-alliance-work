@@ -1597,4 +1597,221 @@ describe("Alliance Work plugin SDK integration", () => {
       2,
     );
   });
+
+  it("supports queue-safe tell with cross-host --file, rejects '-' trap, and manages opt-in heartbeat", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "bb-alliance-tell-hb-"));
+    tempDirs.push(root);
+    const localMsgPath = path.join(root, "msg.txt");
+    await writeFile(localMsgPath, "\uFEFFLocal feedback body\n", "utf8");
+
+    const host = createFakePluginHost({
+      pluginId: "alliance-work",
+      agentSkillIds: BUNDLED_SKILL_IDS,
+    });
+    disposers.push(() => host.harness.dispose());
+    await plugin(host.bb);
+
+    host.harness.inspection.sdk.stub("system.config", async () => ({
+      primaryHostId: "host-hub",
+    }));
+    host.harness.inspection.sdk.stub("hosts.list", async () => [
+      makeHostResponse({
+        id: "host-hub",
+        name: "hub-linux",
+        status: "connected",
+      }),
+      makeHostResponse({
+        id: "host-mini",
+        name: "macos-mini",
+        status: "connected",
+      }),
+    ]);
+    host.harness.inspection.sdk.stub(
+      "files.read",
+      async (args: { hostId?: string; path: string }) => {
+        const content = `Remote message from ${args.hostId}:${args.path}`;
+        return {
+          content,
+          contentEncoding: "utf8" as const,
+          path: args.path,
+          sha256: createHash("sha256").update(content).digest("hex"),
+          sizeBytes: Buffer.byteLength(content),
+        };
+      },
+    );
+
+    const sendCalls: Array<{
+      threadId: string;
+      mode: string;
+      text: string;
+      senderThreadId?: string;
+    }> = [];
+    host.harness.inspection.sdk.stub(
+      "threads.send",
+      async (args: {
+        threadId: string;
+        mode: string;
+        senderThreadId?: string;
+        input: Array<{ type: string; text?: string }>;
+      }) => {
+        sendCalls.push({
+          threadId: args.threadId,
+          mode: args.mode,
+          text: args.input[0]?.text ?? "",
+          senderThreadId: args.senderThreadId,
+        });
+        return {
+          ok: true as const,
+          delivery: "queued" as const,
+          queuedMessage: {
+            id: "qm-1",
+            threadId: args.threadId,
+            content: [],
+            createdAt: Date.now(),
+            sendAt: null,
+          },
+        };
+      },
+    );
+    host.harness.inspection.sdk.stub("threads.get", async ({ threadId }) =>
+      makeThreadResponse({ id: threadId, projectId: "proj-1", status: "idle" }),
+    );
+    host.harness.inspection.sdk.stub(
+      "threads.updatePluginMetadata",
+      async () => ({
+        threadId: "lead-1",
+        pluginId: "alliance-work",
+        metadata: {},
+      }),
+    );
+
+    const bindLead = await host.harness.behavior.runCli([
+      "member",
+      "bind",
+      "--thread",
+      "lead-1",
+      "--role",
+      "lead",
+      "--cwd",
+      root,
+      "--json",
+    ]);
+    expect(bindLead.exitCode, bindLead.stderr).toBe(0);
+
+    const bindPeer = await host.harness.behavior.runCli([
+      "member",
+      "bind",
+      "--thread",
+      "peer-1",
+      "--role",
+      "peer",
+      "--parent",
+      "lead-1",
+      "--cwd",
+      root,
+      "--json",
+    ]);
+    expect(bindPeer.exitCode, bindPeer.stderr).toBe(0);
+
+    const queueTell = await host.harness.behavior.runCli(
+      ["tell", "peer-1", "Check", "the", "diff", "--json"],
+      { threadId: "lead-1", cwd: root },
+    );
+    expect(queueTell.exitCode, queueTell.stderr).toBe(0);
+    expect(sendCalls[0]).toEqual({
+      threadId: "peer-1",
+      mode: "queue-if-active",
+      text: "Check the diff",
+      senderThreadId: "lead-1",
+    });
+
+    const steerTell = await host.harness.behavior.runCli(
+      ["tell", "peer-1", "--steer", "Stop", "loop", "--json"],
+      { threadId: "lead-1", cwd: root },
+    );
+    expect(steerTell.exitCode, steerTell.stderr).toBe(0);
+    expect(sendCalls[1]?.mode).toBe("steer-if-active");
+
+    const dashTrap = await host.harness.behavior.runCli(
+      ["tell", "peer-1", "-"],
+      {
+        threadId: "lead-1",
+      },
+    );
+    expect(dashTrap.exitCode).toBe(1);
+    expect(dashTrap.stderr).toContain("stdin '-' is not read");
+
+    const bothTrap = await host.harness.behavior.runCli([
+      "tell",
+      "peer-1",
+      "--file",
+      localMsgPath,
+      "inline",
+    ]);
+    expect(bothTrap.exitCode).toBe(1);
+
+    const localFileTell = await host.harness.behavior.runCli(
+      ["tell", "peer-1", "--file", localMsgPath, "--json"],
+      { threadId: "lead-1", cwd: root },
+    );
+    expect(localFileTell.exitCode, localFileTell.stderr).toBe(0);
+    expect(sendCalls[2]?.text).toBe("Local feedback body\n");
+
+    const remoteFileTell = await host.harness.behavior.runCli(
+      [
+        "tell",
+        "peer-1",
+        "--host",
+        "macos-worker",
+        "--file",
+        "/Users/dev/note.md",
+        "--json",
+      ],
+      { threadId: "lead-1" },
+    );
+    expect(remoteFileTell.exitCode, remoteFileTell.stderr).toBe(0);
+    expect(sendCalls[3]?.text).toBe(
+      "Remote message from host-mini:/Users/dev/note.md",
+    );
+
+    const peerHbReject = await host.harness.behavior.runCli(
+      ["heartbeat", "--every", "15"],
+      { threadId: "peer-1" },
+    );
+    expect(peerHbReject.exitCode).toBe(1);
+    expect(peerHbReject.stderr).toContain("only HQ or Lead");
+
+    const leadHbOn = await host.harness.behavior.runCli(
+      ["heartbeat", "--every", "15", "--hours", "4", "--json"],
+      { threadId: "lead-1" },
+    );
+    expect(leadHbOn.exitCode, leadHbOn.stderr).toBe(0);
+
+    const hbStatus = await host.harness.behavior.runCli([
+      "heartbeat",
+      "status",
+      "--json",
+    ]);
+    expect(hbStatus.exitCode, hbStatus.stderr).toBe(0);
+    const activeHbs = JSON.parse(hbStatus.stdout).data as Array<{
+      threadId: string;
+      everyMinutes: number;
+    }>;
+    expect(activeHbs).toHaveLength(1);
+    expect(activeHbs[0]?.threadId).toBe("lead-1");
+    expect(activeHbs[0]?.everyMinutes).toBe(15);
+
+    const leadHbOff = await host.harness.behavior.runCli(
+      ["heartbeat", "off", "--json"],
+      { threadId: "lead-1" },
+    );
+    expect(leadHbOff.exitCode, leadHbOff.stderr).toBe(0);
+
+    const hbAfterOff = await host.harness.behavior.runCli([
+      "heartbeat",
+      "status",
+      "--json",
+    ]);
+    expect(JSON.parse(hbAfterOff.stdout).data).toEqual([]);
+  });
 });

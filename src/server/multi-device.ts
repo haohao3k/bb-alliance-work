@@ -1,4 +1,5 @@
 import { lstatSync, readFileSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   experimental_joinHostPath,
@@ -38,6 +39,7 @@ export interface PrimaryHostState {
 }
 
 const MAX_LESSONS_BYTES = 65_536;
+const MAX_TELL_FILE_BYTES = 262_144;
 const LESSONS_TTL_MS = 60_000;
 const LESSONS_MAX_ENTRIES = 256;
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
@@ -557,4 +559,69 @@ export async function resolveEvidenceFileDigest(
     digest: hashed.digest,
     hostId: targetHostId,
   };
+}
+
+export async function readTextHostOrLocalFile(
+  bb: BbPluginApi,
+  store: AllianceStore,
+  opts: {
+    rawPath: string;
+    machine?: string;
+    threadId?: string | null;
+    cwd?: string | null;
+    primaryHostState: PrimaryHostState;
+    fleetConfig: FleetConfig;
+  },
+): Promise<{ path: string; text: string; hostId: string | null }> {
+  const targetHostId = await resolveInvokingHostId(bb, store, {
+    machine: opts.machine,
+    threadId: opts.threadId,
+    fleetConfig: opts.fleetConfig,
+    primaryHostState: opts.primaryHostState,
+  });
+
+  if (targetHostId && isRemoteFromState(targetHostId, opts.primaryHostState)) {
+    const resolved = opts.cwd
+      ? experimental_resolveHostPath({
+          rootPath: opts.cwd,
+          path: opts.rawPath,
+        })
+      : experimental_normalizeHostPath(opts.rawPath);
+    if (!resolved) {
+      failMultiDevice(
+        `Message file path must be absolute or resolvable from cwd: ${opts.rawPath}`,
+      );
+    }
+    const res = await bb.sdk.files.read({
+      hostId: targetHostId,
+      path: resolved,
+    });
+    if (res.sizeBytes > MAX_TELL_FILE_BYTES) {
+      failMultiDevice(
+        `Message file exceeds ${MAX_TELL_FILE_BYTES} bytes: ${resolved}`,
+      );
+    }
+    const decoded = decodeHostFileResult(res);
+    const text = decoded.content.replace(/^\uFEFF/, "");
+    if (text.trim() === "") {
+      failMultiDevice(`Message file is empty: ${resolved}`);
+    }
+    return { path: resolved, text, hostId: targetHostId };
+  }
+
+  const localAbs = path.isAbsolute(opts.rawPath)
+    ? opts.rawPath
+    : path.resolve(opts.cwd ?? process.cwd(), opts.rawPath);
+  const safePath = await assertSafeRegularFile(localAbs);
+  const rawBytes = await readFile(safePath);
+  if (rawBytes.length > MAX_TELL_FILE_BYTES) {
+    failMultiDevice(
+      `Message file exceeds ${MAX_TELL_FILE_BYTES} bytes: ${safePath}`,
+    );
+  }
+  const text = rawBytes.toString("utf8").replace(/^\uFEFF/, "");
+  if (text.trim() === "") {
+    failMultiDevice(`Message file is empty: ${safePath}`);
+  }
+  return { path: safePath, text, hostId: targetHostId };
 }

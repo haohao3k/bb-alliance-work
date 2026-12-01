@@ -999,6 +999,58 @@ describe("isolated bb-app@0.50.1 server E2E", () => {
       expect.arrayContaining(["hub", "macos-worker", "linux-worker", "laptop"]),
     );
 
+    const tellDashFail = await runBb(["alliance", "tell", peerId, "-"], {
+      BB_THREAD_ID: hqId,
+    });
+    expect(tellDashFail.exitCode).not.toBe(0);
+
+    const tellFilePath = path.join(tempRoot, "tell-note.txt");
+    await writeFile(tellFilePath, "Queued note from E2E", "utf8");
+    const tellQueued = await runBb(
+      [
+        "alliance",
+        "tell",
+        peerId,
+        "--file",
+        tellFilePath,
+        "--send-at",
+        "2099-01-01T00:00:00Z",
+        "--json",
+      ],
+      { BB_THREAD_ID: hqId },
+    );
+    expect(tellQueued.exitCode, tellQueued.stderr).toBe(0);
+    const tellData = (
+      JSON.parse(tellQueued.stdout) as {
+        data: { mode: string; delivery: string };
+      }
+    ).data;
+    expect(tellData.mode).toBe("queue-if-active");
+
+    const hbSupFail = await runBb(["alliance", "heartbeat", "--every", "15"], {
+      BB_THREAD_ID: supId,
+    });
+    expect(hbSupFail.exitCode).not.toBe(0);
+
+    const hbOn = await runBb(
+      ["alliance", "heartbeat", "--every", "15", "--hours", "2", "--json"],
+      { BB_THREAD_ID: hqId },
+    );
+    expect(hbOn.exitCode, hbOn.stderr).toBe(0);
+
+    const hbStatus = await runBb(["alliance", "heartbeat", "status", "--json"]);
+    expect(hbStatus.exitCode, hbStatus.stderr).toBe(0);
+    expect(
+      (JSON.parse(hbStatus.stdout).data as Array<{ threadId: string }>).some(
+        (h) => h.threadId === hqId,
+      ),
+    ).toBe(true);
+
+    const hbOff = await runBb(["alliance", "heartbeat", "off", "--json"], {
+      BB_THREAD_ID: hqId,
+    });
+    expect(hbOff.exitCode, hbOff.stderr).toBe(0);
+
     for (const method of [
       "status",
       "rooms.overview",

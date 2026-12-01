@@ -2,7 +2,7 @@
 
 Follow repository instructions and stricter Human/project rules. Keep one write owner per coupled scope; read-only scope allows no edits. Preserve external contracts, challenge false premises with evidence, and never perform or claim another model's independent review yourself.
 
-Use native `bb` and `bb alliance` commands (`--help` for flags). A dispatched message means sent, not processed or accepted. Avoid acknowledgements, status pings, or duplicate handbacks. Send to a busy thread only for urgent harm/loop intervention and state why; use `bb thread tell --mode queue` by default (default `bb thread tell` steers immediately).
+Use native `bb` and `bb alliance` commands (`--help` for flags). A dispatched message means sent, not processed or accepted. Avoid acknowledgements, status pings, or duplicate handbacks. Send messages with `bb alliance tell <id> (--file <path> | <message>)` (queues behind active turns by default and reads `--file` cross-host); pass `--steer` only for urgent harm/loop intervention and state why. (Raw `bb thread tell` defaults to steer—pass `--mode queue` if using it directly.)
 
 ## Handback, waiting & commands
 
