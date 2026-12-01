@@ -17,9 +17,9 @@ bb alliance configure --apply
 
 | Role         | SLP Layers                                                  | Authority                                                                        | Word Budget |
 | ------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------- |
-| `hq`         | Ownership + Laws + Contract + Duties + HQ + Model Routing   | Portfolio framing, Lead/Supervisor/Peer/Lens spawn, product acceptance           | `<= 1800`   |
-| `lead`       | Ownership + Laws + Contract + Duties + Lead + Model Routing | Repo framing, Peer/Lens spawn, integration, technical acceptance                 | `<= 1800`   |
-| `supervisor` | Ownership + Laws + Contract + Duties + Supervisor           | Anomaly-driven advice & `.alliance/lessons.md`; creates 0 threads, never decides | `<= 1450`   |
+| `hq`         | Ownership + Laws + Contract + Duties + HQ + Model Routing   | Portfolio framing, Lead/Supervisor/Peer/Lens spawn, product acceptance           | `<= 2100`   |
+| `lead`       | Ownership + Laws + Contract + Duties + Lead + Model Routing | Repo framing, Peer/Lens spawn, integration, technical acceptance                 | `<= 2100`   |
+| `supervisor` | Ownership + Laws + Contract + Duties + Supervisor           | Anomaly-driven advice & `.alliance/lessons.md`; creates 0 threads, never decides | `<= 1800`   |
 | `peer`       | Ownership + Laws + Contract + Peer                          | Delegated implementation & `verify`; creates 0 threads, never self-accepts       | `<= 1200`   |
 | `lens`       | Ownership + Laws + Lens                                     | Independent read-only assessment; creates 0 threads, never edits code            | `<= 1000`   |
 

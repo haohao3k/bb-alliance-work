@@ -56,17 +56,20 @@ describe("SLP 3-layer prompts and bundled skills", () => {
     const peerPrompt = buildCoreRolePrompt("peer");
     expect(peerPrompt).toContain("# Operating contract");
     expect(peerPrompt).not.toContain("# Owner duties");
+    expect(peerPrompt).not.toContain("## Planning & execution anti-patterns");
     expect(peerPrompt).not.toContain("# Model routing");
 
     const supPrompt = buildCoreRolePrompt("supervisor");
     expect(supPrompt).toContain("# Operating contract");
     expect(supPrompt).toContain("# Owner duties");
+    expect(supPrompt).toContain("## Planning & execution anti-patterns");
     expect(supPrompt).not.toContain("# Model routing");
 
     for (const role of ["lead", "hq"] as const) {
       const prompt = buildCoreRolePrompt(role);
       expect(prompt).toContain("# Operating contract");
       expect(prompt).toContain("# Owner duties");
+      expect(prompt).toContain("## Planning & execution anti-patterns");
       expect(prompt).toContain("# Model routing");
     }
 
