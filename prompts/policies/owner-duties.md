@@ -18,7 +18,7 @@ One accountable owner carries the Human outcome end-to-end. Reuse responsible se
 
 ## Continuity & handoffs
 
-- **Opt-in heartbeat:** during long or risky Peer slices, HQ or Lead may run `bb alliance heartbeat --every 15` to inspect active logs while idle and steer drift early with `bb alliance tell <id> --steer`, then run `bb alliance heartbeat off` once active lanes settle.
+- **Opt-in heartbeat:** during long or risky Peer slices, HQ or Lead may run `bb alliance heartbeat --every 15` (capped at 2h / 4 ticks by default, auto-stops when 0 active working children remain or when waiting on Human) to inspect active logs while idle and steer drift early with `bb alliance tell <id> --steer`, then run `bb alliance heartbeat off` once settled.
 
 - **Fresh-session rotation:** after >=2 compactions or at milestone boundaries, hand off to a fresh thread with the requirement table, open decisions, and durable obligations instead of continuing from lossy summaries.
 - **Obligations & ownership:** persist material cross-turn work with `bb alliance obligations` (`--help` for schema). When transferring ownership, run `bb alliance member owner --thread ID --owner OWNER_ID --revision N --evidence FILE` and reconcile parent notifications/obligations explicitly.

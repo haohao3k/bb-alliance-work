@@ -1781,8 +1781,23 @@ describe("Alliance Work plugin SDK integration", () => {
     expect(peerHbReject.exitCode).toBe(1);
     expect(peerHbReject.stderr).toContain("only HQ or Lead");
 
+    const fastHbReject = await host.harness.behavior.runCli(
+      ["heartbeat", "--every", "1"],
+      { threadId: "lead-1" },
+    );
+    expect(fastHbReject.exitCode).toBe(1);
+
     const leadHbOn = await host.harness.behavior.runCli(
-      ["heartbeat", "--every", "15", "--hours", "4", "--json"],
+      [
+        "heartbeat",
+        "--every",
+        "15",
+        "--hours",
+        "2",
+        "--max-ticks",
+        "3",
+        "--json",
+      ],
       { threadId: "lead-1" },
     );
     expect(leadHbOn.exitCode, leadHbOn.stderr).toBe(0);
@@ -1796,10 +1811,14 @@ describe("Alliance Work plugin SDK integration", () => {
     const activeHbs = JSON.parse(hbStatus.stdout).data as Array<{
       threadId: string;
       everyMinutes: number;
+      maxTicks: number;
+      ticksSent: number;
     }>;
     expect(activeHbs).toHaveLength(1);
     expect(activeHbs[0]?.threadId).toBe("lead-1");
     expect(activeHbs[0]?.everyMinutes).toBe(15);
+    expect(activeHbs[0]?.maxTicks).toBe(3);
+    expect(activeHbs[0]?.ticksSent).toBe(0);
 
     const leadHbOff = await host.harness.behavior.runCli(
       ["heartbeat", "off", "--json"],

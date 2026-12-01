@@ -32,7 +32,7 @@ bb alliance configure --apply
 - `bb alliance room create|list|close`
 - `bb alliance spawn --role <role> --project <id> --prompt <text> [--machine <id|name|alias>] [--worktree]`
 - `bb alliance tell <thread-id> (--file <path> | <message...>) [--machine <id|name|alias>] [--steer]`
-- `bb alliance heartbeat (--every <minutes> [--hours <n>] | off | status)`
+- `bb alliance heartbeat (--every <min>=5 [--hours <1-8>] [--max-ticks <1-12>] | off | status)`
 - `bb alliance handback --phase <review|blocked|waiting|active> --reason <text>`
 - `bb alliance verify --scenario <name> [--machine <id|name|alias>] [--base <sha>] -- <command...>`
 - `bb alliance accept|reject|close --thread <id> [--machine <id|name|alias>]`

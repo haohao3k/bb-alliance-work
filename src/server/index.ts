@@ -47,6 +47,10 @@ import {
 } from "./evidence.js";
 import {
   HEARTBEAT_DEFAULT_HOURS,
+  HEARTBEAT_DEFAULT_MAX_TICKS,
+  HEARTBEAT_MAX_HOURS,
+  HEARTBEAT_MAX_TICKS_LIMIT,
+  HEARTBEAT_MIN_EVERY_MINUTES,
   listHeartbeats,
   runHeartbeatTick,
   setHeartbeat,
@@ -2192,7 +2196,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
 
         heartbeat: cliCommand({
           summary:
-            "Enable, disable, or inspect an idle check-in heartbeat for HQ or Lead threads.",
+            "Enable, disable, or inspect an AFK-safe idle check-in heartbeat for HQ or Lead threads.",
           positionals: [
             {
               name: "action",
@@ -2202,15 +2206,21 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
           options: {
             every: {
               type: "integer",
-              min: 1,
+              min: HEARTBEAT_MIN_EVERY_MINUTES,
               max: 240,
-              description: "Cadence in minutes while idle.",
+              description: `Cadence in minutes while idle (min ${HEARTBEAT_MIN_EVERY_MINUTES}).`,
             },
             hours: {
               type: "integer",
               min: 1,
-              max: 72,
-              description: `Duration in hours before auto-stop (default ${HEARTBEAT_DEFAULT_HOURS}).`,
+              max: HEARTBEAT_MAX_HOURS,
+              description: `Duration in hours before auto-stop (default ${HEARTBEAT_DEFAULT_HOURS}, max ${HEARTBEAT_MAX_HOURS}).`,
+            },
+            "max-ticks": {
+              type: "integer",
+              min: 1,
+              max: HEARTBEAT_MAX_TICKS_LIMIT,
+              description: `Maximum wakeups before auto-stop (default ${HEARTBEAT_DEFAULT_MAX_TICKS}, max ${HEARTBEAT_MAX_TICKS_LIMIT}).`,
             },
             off: {
               type: "boolean",
@@ -2234,7 +2244,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               const text =
                 filtered.length === 0
                   ? "No active heartbeats.\n"
-                  : `${filtered.map((h) => `${h.threadId} [${h.role}] every=${h.everyMinutes}m next=${new Date(h.nextAt).toISOString()} until=${new Date(h.until).toISOString()}`).join("\n")}\n`;
+                  : `${filtered.map((h) => `${h.threadId} [${h.role}] every=${h.everyMinutes}m ticks=${h.ticksSent}/${h.maxTicks} next=${new Date(h.nextAt).toISOString()} until=${new Date(h.until).toISOString()}`).join("\n")}\n`;
               return emitJsonOrText(input.options.json, filtered, text);
             }
 
@@ -2267,12 +2277,13 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                 threadId,
                 everyMinutes: input.options.every,
                 hours: input.options.hours,
+                maxTicks: input.options["max-ticks"],
               });
               const hours = input.options.hours ?? HEARTBEAT_DEFAULT_HOURS;
               return emitJsonOrText(
                 input.options.json,
                 entry,
-                `Heartbeat enabled for ${entry.threadId} (${entry.role}) every ${entry.everyMinutes}m for ${hours}h. Stop with: bb alliance heartbeat off\n`,
+                `Heartbeat enabled for ${entry.threadId} (${entry.role}) every ${entry.everyMinutes}m for ${hours}h (max ${entry.maxTicks} ticks; auto-stops when 0 active children or waiting on Human). Stop with: bb alliance heartbeat off\n`,
               );
             } catch (err) {
               failCli(err instanceof Error ? err.message : String(err));
