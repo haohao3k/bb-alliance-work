@@ -15,13 +15,13 @@ bb alliance configure --apply
 
 ## Roles & SLP Layers
 
-| Role         | SLP Layers                                                  | Authority                                                                        | Word Budget |
-| ------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------- |
-| `hq`         | Ownership + Laws + Contract + Duties + HQ + Model Routing   | Portfolio framing, Lead/Supervisor/Peer/Lens spawn, product acceptance           | `<= 2200`   |
-| `lead`       | Ownership + Laws + Contract + Duties + Lead + Model Routing | Repo framing, Peer/Lens spawn, integration, technical acceptance                 | `<= 2200`   |
-| `supervisor` | Ownership + Laws + Contract + Duties + Supervisor           | Anomaly-driven advice & `.alliance/lessons.md`; creates 0 threads, never decides | `<= 1950`   |
-| `peer`       | Ownership + Laws + Contract + Peer                          | Delegated implementation & `verify`; creates 0 threads, never self-accepts       | `<= 1200`   |
-| `lens`       | Ownership + Laws + Lens                                     | Independent read-only assessment; creates 0 threads, never edits code            | `<= 1000`   |
+| Role         | SLP Layers                                                  | Authority                                                                                                      | Word Budget |
+| ------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------- |
+| `hq`         | Ownership + Laws + Contract + Duties + HQ + Model Routing   | Portfolio framing, Lead/Supervisor/Peer/Lens spawn, product acceptance                                         | `<= 2300`   |
+| `lead`       | Ownership + Laws + Contract + Duties + Lead + Model Routing | Repo framing, domain/worktree Peer/Lens spawn, conflict resolution, technical acceptance                       | `<= 2300`   |
+| `supervisor` | Ownership + Laws + Contract + Duties + Supervisor           | Workflow/process maintainer (0 product code, 0 threads, never decides); audits rooms & upgrades skills/lessons | `<= 2150`   |
+| `peer`       | Ownership + Laws + Contract + Peer                          | Delegated implementation & `verify`; creates 0 threads, never self-accepts                                     | `<= 1200`   |
+| `lens`       | Ownership + Laws + Lens                                     | Independent read-only assessment; creates 0 threads, never edits code                                          | `<= 1000`   |
 
 `bb.agents.configure` injects only the role's allowed bundled skills (`alliance-test-audit`, `alliance-blast-radius`, `alliance-friction`) and leaves non-Alliance threads untouched.
 

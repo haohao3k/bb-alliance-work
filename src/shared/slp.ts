@@ -4,9 +4,9 @@ import type { Role } from "./contracts.js";
 export const PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS = 32_768;
 
 export const ROLE_WORD_BUDGETS: Readonly<Record<Role, number>> = {
-  hq: 2200,
-  lead: 2200,
-  supervisor: 1950,
+  hq: 2300,
+  lead: 2300,
+  supervisor: 2150,
   peer: 1200,
   lens: 1000,
 };

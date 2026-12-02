@@ -55,6 +55,7 @@ describe("SLP 3-layer prompts and bundled skills", () => {
 
     const peerPrompt = buildCoreRolePrompt("peer");
     expect(peerPrompt).toContain("# Operating contract");
+    expect(peerPrompt).toContain("never** invent file fences");
     expect(peerPrompt).not.toContain("# Owner duties");
     expect(peerPrompt).not.toContain("## Planning & execution anti-patterns");
     expect(peerPrompt).not.toContain("# Model routing");
@@ -63,6 +64,8 @@ describe("SLP 3-layer prompts and bundled skills", () => {
     expect(supPrompt).toContain("# Operating contract");
     expect(supPrompt).toContain("# Owner duties");
     expect(supPrompt).toContain("## Planning & execution anti-patterns");
+    expect(supPrompt).toContain("workflow and process maintainer");
+    expect(supPrompt).toContain("zero product code or business logic");
     expect(supPrompt).not.toContain("# Model routing");
 
     for (const role of ["lead", "hq"] as const) {
@@ -70,6 +73,7 @@ describe("SLP 3-layer prompts and bundled skills", () => {
       expect(prompt).toContain("# Operating contract");
       expect(prompt).toContain("# Owner duties");
       expect(prompt).toContain("## Planning & execution anti-patterns");
+      expect(prompt).toContain("Slice by domain/outcome, never by file fences");
       expect(prompt).toContain("# Model routing");
     }
 
